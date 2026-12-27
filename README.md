@@ -1,10 +1,10 @@
-# StreamControl — 0.2.0 alpha
+# StreamControl — 0.2.1 alpha
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e non usa ancora le API YouTube.
 
-## Cosa c'è nella versione 0.2.0
+## Cosa c'è nella versione 0.2.1
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
@@ -16,8 +16,10 @@ rimane separato; questa release non dipende da WordPress e non usa ancora le API
 - Associazione con codice casuale di 256 bit, valido 10 minuti; annullamento e revoca.
 - Integrazione OBS WebSocket 5.x: stato, apertura/chiusura ordinaria,
   start/stop streaming e controllo dalla dashboard con consenso locale.
+- Scelta di profili/raccolte scene esistenti, solo a output fermi; telemetria OBS
+  e traffico misurato della scheda di rete sul riepilogo e dettaglio regia.
 - Agent WPF Windows 64 bit: HTTPS outbound, credenziali protette con DPAPI CurrentUser,
-  heartbeat ogni 30 secondi e retry progressivo se manca la rete.
+  heartbeat ogni 10 secondi con telemetria o controllo remoto (altrimenti 30) e retry progressivo se manca la rete.
 - Icona Windows, tray, opzioni per avvio automatico al login e background.
 - Ricette di compilazione .NET 10 e installer Inno Setup; GitHub Actions per
   test, pacchetto webapp, build Windows portabile e installer.
@@ -30,7 +32,8 @@ successive; la 0.2 può avviare e fermare l'encoder OBS ma non gestisce gli even
 
 ## Aggiornamento
 
-[Guida per aggiornare da 0.1.0/0.1.1/0.1.2 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.2.0.md).
+[Guida per aggiornare alla 0.2.1 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.2.1.md).
+[Guida profili e telemetria](docs/TELEMETRIA_OBS.md).
 [Guida al controllo OBS](docs/GESTIONE_OBS.md).
 [Guida alla gestione utenti](docs/GESTIONE_UTENTI.md).
 

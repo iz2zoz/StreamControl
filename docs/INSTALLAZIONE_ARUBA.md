@@ -1,4 +1,4 @@
-# Webapp: installazione su Aruba (0.2.0)
+# Webapp: installazione su Aruba (0.2.1)
 
 ## Requisiti prima di caricare
 - Hosting Linux/Apache, PHP 8.2 o successivo a 64 bit (preferire una versione
@@ -10,7 +10,7 @@
 - Certificato HTTPS valido per l'URL effettivo (incluso sottodominio).
 - Il server PHP deve vedere `$_SERVER['HTTPS'] = on` o `1`. Non si accettano
   header X-Forwarded-Proto provenienti dal client.
-- Nessun cron richiesto in 0.2.0. Il dominio, il piano, il database e le estensioni
+- Nessun cron richiesto in 0.2.1. Il dominio, il piano, il database e le estensioni
   PHP di Aruba devono essere verificati nell'account; non sono stati rilevati
   o configurati automaticamente.
 
@@ -37,7 +37,7 @@ nella directory pubblica.
 ## Installazione guidata consigliata (nuove installazioni)
 
 Non occorre modificare config.php: il wizard lo crea al salvataggio.
-Per aggiornare un sito 0.1.0/0.1.1/0.1.2 già installato, segui [AGGIORNAMENTO_0.2.0.md](AGGIORNAMENTO_0.2.0.md), **senza reinstallare**.
+Per aggiornare un sito precedente già installato, segui [AGGIORNAMENTO_0.2.1.md](AGGIORNAMENTO_0.2.1.md), **senza reinstallare**.
 
 1. Carica webapp/public e webapp/private come descritto sopra. Verifica con
    un browser che l'accesso diretto via HTTP a private/schema.sql restituisca

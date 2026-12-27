@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 
 namespace StreamControl.Agent;
-internal sealed record ObsSettings(string Executable, int Port, string Password, bool RemoteEnabled)
+internal sealed record ObsSettings(string Executable, int Port, string Password, bool RemoteEnabled, string NetworkId="", bool RemoteSelectionEnabled=false)
 {
     internal static ObsSettings Default => new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"obs-studio","bin","64bit","obs64.exe"),4455,"",false);
@@ -23,7 +23,7 @@ internal static class ObsSettingsStore
         var plain=ProtectedData.Unprotect(File.ReadAllBytes(FilePath),Entropy,DataProtectionScope.CurrentUser);
         try {
             var value=JsonSerializer.Deserialize<ObsSettings>(plain)??throw new InvalidDataException();
-            if(value.Executable is null||value.Password is null||value.Port is <1 or >65535||value.Password.Length>512)throw new InvalidDataException();
+            if(value.Executable is null||value.Password is null||value.Port is <1 or >65535||value.Password.Length>512||(value.NetworkId?.Length??0)>256)throw new InvalidDataException();
             return value;
         } finally {CryptographicOperations.ZeroMemory(plain);}
     }

@@ -53,13 +53,20 @@ internal sealed class ObsProtocol : IDisposable
         }
         using var doc=JsonDocument.Parse(buffer.ToArray());return doc.RootElement.Clone();
     }
-    internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct)
+    internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct,string? target=null)
     {
         // Only requests used by this agent; no arbitrary commands or request data.
-        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream"))
+        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection"))
             throw new ArgumentException("Richiesta OBS non consentita.");
         string id=Guid.NewGuid().ToString("N");
-        await SendAsync(new {op=6,d=new {requestType=type,requestId=id}},ct);
+        if(type is "SetCurrentProfile" or "SetCurrentSceneCollection"){
+            if(!ObsCatalog.ValidName(target))throw new ArgumentException("Nome OBS non valido.");
+            object requestData=type=="SetCurrentProfile"?new {profileName=target}:(object)new {sceneCollectionName=target};
+            await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData}},ct);
+        }else{
+            if(target is not null)throw new ArgumentException("Parametro non previsto.");
+            await SendAsync(new {op=6,d=new {requestType=type,requestId=id}},ct);
+        }
         while(true){
             var response=await ReceiveAsync(ct);
             int op=response.GetProperty("op").GetInt32();

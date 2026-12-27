@@ -1,4 +1,6 @@
-# Gestione OBS — StreamControl 0.2.0 alpha
+# Gestione OBS — StreamControl 0.2.1 alpha
+
+Per cataloghi, cambio profilo/raccolta e telemetria estesa vedi TELEMETRIA_OBS.md.
 
 ## Prerequisiti e configurazione
 
@@ -10,7 +12,8 @@
 - Non aprire la porta WebSocket sul router; l'agent si collega solo a
   ws://127.0.0.1:porta. Limita l'accesso di rete al server OBS con Windows
   Firewall se non è usato da altri controller LAN. StreamControl non cambia
-  firewall, configurazione OBS, profilo, raccolte scene o stream key.
+  firewall, parametri interni dei profili, scene o stream key; la 0.2.1 può
+  selezionare profili e raccolte esistenti su richiesta.
 - Nell'agent, pannello Controllo OBS → Configurazione OBS, seleziona
   obs64.exe (normalmente C:\Program Files\obs-studio\bin\64bit\obs64.exe),
   porta e password. Salva. La configurazione è memorizzata in obs.dat tramite
@@ -48,7 +51,7 @@ La colonna OBS/streaming è indipendente dallo stato heartbeat. Clicca sullo
 stato della regia per visualizzare streaming, registrazione, consenso remoto,
 ultimo rilevamento e storico comandi. Solo amministratori/operatori possono
 accodare comandi; consultazione è in sola lettura. Il polling agente è ogni
-10 s con controllo remoto abilitato, 30 s altrimenti; OBS è osservato in
+10 s con telemetria estesa o controllo remoto abilitato, 30 s altrimenti; OBS è osservato in
 locale ogni 5 s nominali. Stato non aggiornato dopo 35 s.
 
 Un comando in coda scade dopo 60 s se non consegnato. Il server lo consegna
@@ -79,4 +82,4 @@ abbia avviato o terminato l'evento.
 Palinsesto e scheduling locale, sincronizzazione delle operazioni,
 gestione eventi YouTube (OAuth, titolo, descrizione, miniatura, playlist),
 gestione del pre-roll/post-roll tramite le macro OBS, recovery e gestione
-conflitti. Nessuna schedulazione automatica in 0.2.0.
+conflitti. Nessuna schedulazione automatica in 0.2.1.

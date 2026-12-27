@@ -1,4 +1,4 @@
-# Piano collaudo 0.2.0
+# Piano collaudo 0.2.1
 
 ## Automatico (GitHub Actions)
 - Lint di tutti i file PHP.
@@ -45,8 +45,10 @@
 | OBS configurato | vedi checklist GESTIONE_OBS.md, controllo locale e remoto | da eseguire |
 | Build Windows | exe e setup avviati come utente standard | da eseguire |
 
-Se i test passano, congelare il tag v0.2.0-alpha e aprire la milestone
+Se i test passano, congelare il tag v0.2.1-alpha e aprire la milestone
 del palinsesto e della schedulazione.
+
+Eseguire anche la checklist in TELEMETRIA_OBS.md.
 
 ## Risorse tecniche
 - .NET publish self-contained: https://learn.microsoft.com/dotnet/core/deploying/

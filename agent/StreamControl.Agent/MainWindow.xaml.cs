@@ -96,7 +96,7 @@ public partial class MainWindow : Window
             remotelyPaired = true;
             var credentials = new Credentials(server,result.AgentId,result.Token,result.Label);
             CredentialStore.Save(credentials);
-            _credentials = credentials; _blocked = false; _failures = 0; _obsResult=null;
+            _credentials = credentials; _blocked = false; _failures = 0; _obsResult=null; _detailsVersion=0;
             ServerBox.Text = server; LabelText.Text = "Regia: " + result.Label;
             MarkOnline(result.ServerUtc,result.Interval);
             _timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();
@@ -116,17 +116,24 @@ public partial class MainWindow : Window
         _timer.Stop(); _busy = true; RefreshControls();
         try
         {
-            var result = await _api.HeartbeatAsync(_credentials,ObsForHeartbeat(),_obsResult,_stop.Token);
+            int previousDetailsVersion=_detailsVersion;
+            var result = await _api.HeartbeatAsync(_credentials,ObsForHeartbeat(),_obsResult,DetailsForHeartbeat(),_stop.Token);
             if (_closed) return;
             _failures = 0; LabelText.Text = "Regia: " + result.Label;
             await HandleObsResponseAsync(result);
             MarkOnline(result.ServerUtc,result.Interval);
-            if(_obsResult is not null && result.ObsProtocol==1 && !_closed){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(2);_timer.Start();}
+            if(!_closed&&((_obsResult is not null&&result.ObsProtocol==1)||(_detailsVersion==1&&previousDetailsVersion!=1))){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(2);_timer.Start();}
         }
         catch (ApiException ex) when (ex.Status == HttpStatusCode.Unauthorized)
         {
             _blocked = true;
             SetStatus("Revocato / non autorizzato","Scollegare in locale e chiedere un nuovo codice di associazione.","#402B35");
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.RequestEntityTooLarge && _detailsVersion==1)
+        {
+            _detailsVersion=0;
+            if(!_closed){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(5);_timer.Start();}
+            SetStatus("Aggiornamento telemetria","Il server non accetta il formato dettagliato; verifica la versione webapp.","#493C23");
         }
         catch (Exception ex)
         {
@@ -156,7 +163,7 @@ public partial class MainWindow : Window
                 "Scollega postazione",MessageBoxButton.YesNo,MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         try
         {
-            CredentialStore.Delete(); _timer.Stop(); _credentials = null; _obsResult=null; _blocked = false; _storeError = false; _failures = 0;
+            CredentialStore.Delete(); _timer.Stop(); _credentials = null; _obsResult=null; _detailsVersion=0; _blocked = false; _storeError = false; _failures = 0;
             LabelText.Text = "Regia: —"; SyncedText.Text = "Ultimo heartbeat: —"; ServerTimeText.Text = "Ora server: —"; IntervalText.Text = "Intervallo: —";
             SetStatus("Non associato","Generare un nuovo codice dalla dashboard.","#283849");
         }

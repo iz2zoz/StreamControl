@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -7,6 +8,22 @@ using StreamControl.Agent;
 const string Password="TestPassword!",Salt="salt-fixture",Challenge="challenge-fixture";
 const string Expected="gWoY1kGXS6QQ25bxtMzyuwE5FDbQ4TE64pMQgz7bNNs=";
 if(ObsProtocol.Authentication(Password,Salt,Challenge)!=Expected)throw new Exception("Authentication vector mismatch.");
+if(TelemetryMath.Kbps(1000,4_001_000,5)!=6400||TelemetryMath.Kbps(99,1,5)!=null||TelemetryMath.Kbps(1,2,30)!=null)
+    throw new Exception("Rate/reset/age mismatch.");
+long t=Stopwatch.GetTimestamp(), later=t+Stopwatch.Frequency*5;
+var previous=new StreamCounter(1000,10000,4,t,10);
+var nextCounter=new StreamCounter(4_001_000,15000,6,later,10);
+var streamDelta=TelemetryMath.StreamDelta(previous,nextCounter);
+if(streamDelta.Kbps!=6400||streamDelta.Skipped!=2||TelemetryMath.StreamDelta(previous,nextCounter with {DurationMs=500}).Kbps!=null
+   ||TelemetryMath.StreamDelta(previous,nextCounter with {ProcessId=11}).Kbps!=null)throw new Exception("Stream delta mismatch.");
+var nicA=new NicCounter("eth","Ethernet",1000,1000,t);
+var nicB=new NicCounter("eth","Ethernet",4_001_000,1_001_000,later);
+var network=NetworkTelemetry.AddRates(new ObsDetails(),nicA,nicB);
+if(network.UpKbps!=6400||network.DownKbps!=1600||NetworkTelemetry.AddRates(new ObsDetails(),nicA,nicB with {Id="wifi"}).UpKbps!=null)
+    throw new Exception("Network rate mismatch.");
+using(var doc=JsonDocument.Parse(JsonSerializer.Serialize(new ObsDetails{StreamCounter=nextCounter})))
+    if(doc.RootElement.TryGetProperty("StreamCounter",out _)||doc.RootElement.TryGetProperty("streamCounter",out _))throw new Exception("Raw counter serialized.");
+if(ObsCatalog.ValidName("")||ObsCatalog.ValidName(new string('a',129))||!ObsCatalog.ValidName("Messa – HD"))throw new Exception("Catalog name validation.");
 var builder=WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 var app=builder.Build();
@@ -36,6 +53,17 @@ app.Run(async context=>{
     if(request.GetProperty("op").GetInt32()!=6||d.GetProperty("requestType").GetString()!="GetStreamStatus")
         throw new Exception("Request mismatch.");
     await Send(ws,new {op=7,d=new {requestType="GetStreamStatus",requestId=id,requestStatus=new {result=true,code=100},responseData=new {outputActive=false,outputReconnecting=false}}},cancel.Token);
+    var catalog=await Receive(ws,cancel.Token);
+    d=catalog.GetProperty("d");
+    if(d.GetProperty("requestType").GetString()!="GetProfileList")throw new Exception("Expected profile list.");
+    await Send(ws,new {op=7,d=new {requestType="GetProfileList",requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100},
+        responseData=new {currentProfileName="Messa – HD",profiles=new[]{"Messa – HD","Test"}}}},cancel.Token);
+    foreach(var (type,key,target) in new[]{("SetCurrentProfile","profileName","Test"),("SetCurrentSceneCollection","sceneCollectionName","Regia 2")}){
+        var change=await Receive(ws,cancel.Token);d=change.GetProperty("d");
+        if(d.GetProperty("requestType").GetString()!=type||d.GetProperty("requestData").GetProperty(key).GetString()!=target)
+            throw new Exception("Selection argument mismatch.");
+        await Send(ws,new {op=7,d=new {requestType=type,requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100}}},cancel.Token);
+    }
     var next=await Receive(ws,cancel.Token);
     await Send(ws,new {op=7,d=new {requestType="StartStream",requestId="wrong-id",requestStatus=new {result=true,code=100}}},cancel.Token);
 });
@@ -48,7 +76,14 @@ try{
     if(data.GetProperty("outputActive").GetBoolean())throw new Exception("Status mismatch");
     try{await client.RequestAsync("SetScene",cancel.Token);throw new Exception("Unexpected arbitrary request");}
     catch(ArgumentException){}
+    var list=await client.RequestAsync("GetProfileList",cancel.Token);
+    if(!ObsCatalog.Names(list,"profiles",ObsCatalog.ReadName(list,"currentProfileName")).SequenceEqual(new[]{"Messa – HD","Test"}))
+        throw new Exception("Catalog mismatch.");
+    try{await client.RequestAsync("SetCurrentProfile",cancel.Token);throw new Exception("Missing name accepted");}
+    catch(ArgumentException){}
+    await client.RequestAsync("SetCurrentProfile",cancel.Token,"Test");
+    await client.RequestAsync("SetCurrentSceneCollection",cancel.Token,"Regia 2");
     try{await client.RequestAsync("StartStream",cancel.Token);throw new Exception("Unexpected mismatched response accepted");}
     catch(InvalidDataException){}
-    Console.WriteLine("PASS: OBS auth, WebSocket handshake, status, allowlist and response correlation");
+    Console.WriteLine("PASS: OBS auth, WebSocket handshake, status, catalog selection, allowlist, response correlation and telemetry deltas");
 }finally{await app.StopAsync(CancellationToken.None);await app.DisposeAsync();}

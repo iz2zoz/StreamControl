@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../agent/StreamControl.Agent/ObsProtocol.cs" Link="ObsProtocol.cs" />
+    <Compile Include="../../agent/StreamControl.Agent/ObsTelemetry.cs" Link="ObsTelemetry.cs" />
   </ItemGroup>
 </Project>

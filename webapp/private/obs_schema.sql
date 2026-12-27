@@ -24,3 +24,16 @@ CREATE TABLE IF NOT EXISTS sc_obs_commands (
  FOREIGN KEY(agent_id) REFERENCES sc_agents(id),
  FOREIGN KEY(actor_id) REFERENCES sc_users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_obs_details (
+ agent_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ payload MEDIUMTEXT NOT NULL,
+ updated_at DATETIME NOT NULL,
+ FOREIGN KEY(agent_id) REFERENCES sc_agents(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_obs_command_targets (
+ command_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ target_name VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+ FOREIGN KEY(command_id) REFERENCES sc_obs_commands(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

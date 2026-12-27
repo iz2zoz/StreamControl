@@ -52,3 +52,19 @@ Nell'heartbeat successivo `obs_result`: id, outcome (success, rejected,
 uncertain), result_code (enum). Il server conferma con `obs_result_ack`.
 Il risultato può essere ritrasmesso, l'azione no. Un agent pre-0.2 può
 continuare a inviare il payload heartbeat originale. Nessun palinsesto.
+
+## Estensione facoltativa dettagli (0.2.1)
+Heartbeat restituisce obs_details_version=1. Un client compatibile invia
+obs_details con selection_enabled (bool), profile/collection (nomi o null),
+profiles/collections (liste, max 32, singolo nome max 128 byte UTF-8), nic
+(nome o null), up_kbps/down_kbps/stream_kbps (kb/s), stream_seconds,
+congestion_pct, stream_skipped, stream_frames, stream_skipped_delta,
+cpu_pct, memory_mb, fps, render_ms, render_skipped, encode_skipped
+(valori numerici non negativi o null). Limite heartbeat 65536 byte;
+pairing resta 4096 byte. Il server conserva soltanto i campi consentiti
+e il campione più recente. Nessun token/indirizzo ingest o counter grezzo.
+Comandi set_profile e set_collection includono target (nome catalogo),
+salvato separatamente nella coda e verificato alla consegna e in locale.
+Nessun cambio senza opt-in aggiuntivo, dati freschi e output fermi.
+Un heartbeat precedente senza dettagli rimuove il catalogo/telemetria
+precedente; i vecchi client continuano a usare i quattro comandi originali.

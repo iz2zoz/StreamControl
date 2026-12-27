@@ -18,12 +18,20 @@ if((int)q('SELECT COUNT(*) FROM sc_recovery WHERE user_id=?',[$id])->fetchColumn
 echo "PASS: additive migration, original MFA/password/recovery preserved, second migration idempotent\n";
 
 require __DIR__.'/../webapp/private/obs.php';
-ensureObsSchema();ensureObsSchema();
-if((int)q('SELECT COUNT(*) FROM sc_obs_status')->fetchColumn()!==0)throw new RuntimeException('Unexpected telemetry.');
-echo "PASS: additive OBS schema migration\n";
+// Explicitly simulate 0.2.0, which had the first two tables and an existing command.
+$statements=array_values(array_filter(explode(';',(string)file_get_contents(__DIR__.'/../webapp/private/obs_schema.sql')),fn($sql)=>trim($sql)!==''));
+foreach(array_slice($statements,0,2) as $sql)$db->exec($sql);
 $aid=randomToken(16);$cid=randomToken(16);
 q('INSERT INTO sc_agents(id,label,hostname,agent_version,token_hash,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',[$aid,'fixture','fixture','0.2.0',tokenHash(randomToken())]);
 q("INSERT INTO sc_obs_commands(id,agent_id,action,actor_id,actor_version,created_at,expires_at) VALUES(?,?,?,?,?,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 120 SECOND),DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND))",[$cid,$aid,'start_stream',$id,1]);
+q("INSERT INTO sc_obs_status(agent_id,state,recording,safe_to_close,remote_enabled,updated_at) VALUES(?,'ready',0,1,1,UTC_TIMESTAMP())",[$aid]);
+ensureObsSchema();ensureObsSchema();
+if((int)q('SELECT COUNT(*) FROM sc_obs_status WHERE agent_id=?',[$aid])->fetchColumn()!==1
+    ||(int)q('SELECT COUNT(*) FROM sc_obs_commands WHERE id=?',[$cid])->fetchColumn()!==1
+    ||(int)q('SELECT COUNT(*) FROM sc_obs_details')->fetchColumn()!==0
+    ||(int)q('SELECT COUNT(*) FROM sc_obs_command_targets')->fetchColumn()!==0)
+    throw new RuntimeException('Existing OBS state or history lost.');
+echo "PASS: additive 0.2.0 to 0.2.1 migration preserves status and commands\n";
 $snapshot=['state'=>'ready','recording'=>false,'safe_to_close'=>true,'remote_enabled'=>true];
 $db->beginTransaction();
 accountLock();q('SELECT id FROM sc_agents WHERE id=? FOR UPDATE',[$aid]);

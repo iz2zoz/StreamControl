@@ -115,7 +115,7 @@ if ($view === 'audit'): ?>
 <?php foreach(q('SELECT * FROM sc_audit ORDER BY id DESC LIMIT 100')->fetchAll() as $item): ?><tr><td><?= e(localDate($item['created_at'])) ?></td><td><?= e($item['actor']) ?></td><td><?= e($item['action']) ?></td><td class="mono"><?= e($item['subject']) ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
 <?php else:
-$agents = q('SELECT a.id,a.label,a.hostname,a.agent_version,a.last_seen,a.revoked_at,s.state AS obs_state,s.updated_at AS obs_updated_at FROM sc_agents a LEFT JOIN sc_obs_status s ON s.agent_id=a.id ORDER BY a.revoked_at IS NOT NULL,a.label,a.id')->fetchAll();
+$agents = q('SELECT a.id,a.label,a.hostname,a.agent_version,a.last_seen,a.revoked_at,s.state AS obs_state,s.updated_at AS obs_updated_at,d.payload AS obs_payload,d.updated_at AS details_updated_at FROM sc_agents a LEFT JOIN sc_obs_status s ON s.agent_id=a.id LEFT JOIN sc_obs_details d ON d.agent_id=a.id ORDER BY a.revoked_at IS NOT NULL,a.label,a.id')->fetchAll();
 $pairings = canManageRegies($user) ? q('SELECT id,label,expires_at FROM sc_pairings WHERE expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL AND canceled_at IS NULL ORDER BY id DESC LIMIT 100')->fetchAll() : [];
 $labels = ['online'=>'Online','stale'=>'Ritardo','offline'=>'Offline','waiting'=>'Attesa','revoked'=>'Revocata'];
 $counts = array_fill_keys(array_keys($labels), 0);
@@ -135,9 +135,16 @@ foreach($agents as &$agent) { $agent['status'] = statusOf($agent['last_seen'],$a
 <div class="layout"><section class="panel">
 <div class="section-head"><h2>Postazioni</h2><span class="muted"><?= count($agents) ?> registrate</span></div>
 <?php if (!$agents): ?><div class="empty"><div class="empty-icon">▣</div><h3>Nessuna regia associata</h3><p>Genera un codice e inseriscilo nell’agent installato sul PC di streaming.</p></div>
-<?php else: ?><div class="table-wrap"><table><thead><tr><th>Regia</th><th>Stato agent</th><th>OBS / streaming</th><th>Ultimo contatto</th><th>Versione</th><th></th></tr></thead><tbody>
-<?php foreach($agents as $a): ?><tr><td><strong><?= e($a['label']) ?></strong><small><?= e($a['hostname']) ?></small></td>
-<td><span class="badge <?= e($a['status']) ?>"><?= e($labels[$a['status']]) ?></span></td><td><a href="obs.php?agent=<?= e($a['id']) ?>"><?= !$a['revoked_at']&&$a['obs_updated_at']&&strtotime($a['obs_updated_at'].' UTC')>=time()-35?e(OBS_STATES[$a['obs_state']]??'Sconosciuto'):'Non verificato' ?></a></td><td><?= e(localDate($a['last_seen'])) ?></td><td><?= e($a['agent_version']) ?></td>
+<?php else: ?><div class="table-wrap"><table><thead><tr><th>Regia</th><th>Stato agent</th><th>OBS / streaming</th><th>Rete ↑ / ↓</th><th>Ultimo contatto</th><th>Versione</th><th></th></tr></thead><tbody>
+<?php foreach($agents as $a):
+$obsRecent=!$a['revoked_at']&&$a['obs_updated_at']&&strtotime($a['obs_updated_at'].' UTC')>=time()-35;
+$d=$obsRecent?obsDecodeDetails(['payload'=>$a['obs_payload'],'updated_at'=>$a['details_updated_at']]):null;
+$health=obsHealth($obsRecent?$a['obs_state']:'unknown',$d);
+?><tr><td><strong><?= e($a['label']) ?></strong><small><?= e($a['hostname']) ?></small></td>
+<td><span class="badge <?= e($a['status']) ?>"><?= e($labels[$a['status']]) ?></span></td><td><a href="obs.php?agent=<?= e($a['id']) ?>"><?= $obsRecent?e(OBS_STATES[$a['obs_state']]??'Sconosciuto'):'Non verificato' ?></a>
+<?php if($d&&$d['profile']!==null): ?><small><?= e($d['profile']) ?></small><?php endif; ?>
+<?php if($obsRecent&&$a['obs_state']==='streaming'): ?><small><span class="badge <?= e($health[1]) ?>"><?= e($health[0]) ?></span> <?= e(obsRate($d,'stream_kbps')) ?></small><?php endif; ?></td>
+<td><small>↑ <?= e(obsRate($d,'up_kbps')) ?></small><small>↓ <?= e(obsRate($d,'down_kbps')) ?></small></td><td><?= e(localDate($a['last_seen'])) ?></td><td><?= e($a['agent_version']) ?></td>
 <td><?php if (!$a['revoked_at'] && canManageRegies($user)): ?><form method="post" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="<?= e($a['id']) ?>"><button class="danger" type="submit">Revoca</button></form><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
 </tbody></table></div><?php endif; ?>
 <p class="hint">Online: contatto negli ultimi 75 s · Ritardo: 76–180 s · Offline: oltre 180 s. Lo stato OBS è separato dallo stato dell’agent; non certifica la diretta su YouTube.</p></section>

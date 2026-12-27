@@ -10,9 +10,11 @@ function reply(int $status, array $body): never {
 }
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { header('Allow: POST'); reply(405,['error'=>'method_not_allowed']); }
 if (!preg_match('~^application/json(?:\s*;|$)~i', (string)($_SERVER['CONTENT_TYPE'] ?? ''))) reply(415,['error'=>'json_required']);
-if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 4096) reply(413,['error'=>'payload_too_large']);
-$raw = file_get_contents('php://input', false, null, 0, 4097);
-if ($raw === false || strlen($raw) > 4096) reply(413,['error'=>'payload_too_large']);
+$action = $_GET['action'] ?? '';
+$maxBody=$action==='heartbeat'?65536:4096;
+if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $maxBody) reply(413,['error'=>'payload_too_large']);
+$raw = file_get_contents('php://input', false, null, 0, $maxBody+1);
+if ($raw === false || strlen($raw) > $maxBody) reply(413,['error'=>'payload_too_large']);
 try { $body = json_decode($raw, true, 8, JSON_THROW_ON_ERROR); } catch (JsonException $ex) { reply(400,['error'=>'invalid_json']); }
 if (!is_array($body) || array_is_list($body)) reply(400,['error'=>'invalid_json']);
 function param(array $body, string $key, int $max): string {
@@ -21,7 +23,6 @@ function param(array $body, string $key, int $max): string {
         reply(400,['error'=>'invalid_' . $key]);
     return trim($value);
 }
-$action = $_GET['action'] ?? '';
 if ($action === 'pair') {
     if (!rate('pair-ip:' . ip(),30)) reply(429,['error'=>'rate_limited']);
     $code = param($body,'pairing_code',64);
@@ -48,6 +49,8 @@ if ($action === 'heartbeat') {
     $hostname = param($body,'hostname',100); $version = param($body,'agent_version',40);
     $hasObs=array_key_exists('obs',$body);
     $snapshot=$body['obs']??null;$result=$body['obs_result']??null;
+    $rawDetails=$body['obs_details']??null;$details=$rawDetails===null?null:obsDetailsNormalize($rawDetails);
+    if($rawDetails!==null&&(!$hasObs||$details===null))reply(400,['error'=>'invalid_obs_details']);
     if($hasObs && !obsSnapshotValid($snapshot))reply(400,['error'=>'invalid_obs_status']);
     if($result!==null && (!$hasObs || !is_array($result) || !is_string($result['id']??null)
        || !preg_match('/^[0-9a-f]{32}$/D',$result['id']) || !in_array($result['outcome']??null,['success','rejected','uncertain'],true)
@@ -64,10 +67,10 @@ if ($action === 'heartbeat') {
         $a = q('SELECT label,revoked_at FROM sc_agents WHERE id=? AND token_hash=? FOR UPDATE', [$id,tokenHash($token)])->fetch();
         if (!$a || $a['revoked_at'] !== null) { $db->rollBack(); reply(401,['error'=>'unauthorized_or_revoked']); }
         q('UPDATE sc_agents SET last_seen=UTC_TIMESTAMP(),hostname=?,agent_version=? WHERE id=?', [$hostname,$version,$id]);
-        $command=$hasObs?obsHeartbeat($id,$snapshot,$result):null;
+        $command=$hasObs?obsHeartbeat($id,$snapshot,$result,$details):null;
         $db->commit();
-        $response=['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>$hasObs&&$snapshot['remote_enabled']?10:30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')];
-        if($hasObs){$response['obs_protocol']=1;$response['obs_command']=$command;if($result!==null)$response['obs_result_ack']=$result['id'];}
+        $response=['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>$hasObs&&($snapshot['remote_enabled']||$details!==null)?10:30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')];
+        if($hasObs){$response['obs_protocol']=1;$response['obs_details_version']=1;$response['obs_command']=$command;if($result!==null)$response['obs_result_ack']=$result['id'];}
         reply(200,$response);
     } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
 }

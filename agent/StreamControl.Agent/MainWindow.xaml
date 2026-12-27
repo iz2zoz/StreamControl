@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.2.0 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.2.1 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -65,6 +65,18 @@
        <Button x:Name="ObsStopButton" Click="ObsCommand_Click" Tag="stop_stream" Content="Termina streaming" Margin="0,0,8,8" IsEnabled="False" Background="#653442" Foreground="{StaticResource TextBrush}"/>
       </WrapPanel>
       <TextBlock x:Name="ObsActionText" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,14"/>
+      <TextBlock Text="Profilo e raccolta scene" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,6"/>
+      <TextBlock x:Name="ObsCurrentText" Text="Profilo: — · Raccolta: —" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
+      <DockPanel Margin="0,0,0,8">
+       <Button DockPanel.Dock="Right" x:Name="ObsProfileApply" Click="ObsSelection_Click" Tag="set_profile" Content="Applica profilo" IsEnabled="False" Margin="8,0,0,0"/>
+       <ComboBox x:Name="ObsProfileBox" AutomationProperties.Name="Profilo OBS" IsEditable="False" MinHeight="38" VerticalContentAlignment="Center"/>
+      </DockPanel>
+      <DockPanel Margin="0,0,0,12">
+       <Button DockPanel.Dock="Right" x:Name="ObsCollectionApply" Click="ObsSelection_Click" Tag="set_collection" Content="Applica raccolta" IsEnabled="False" Margin="8,0,0,0"/>
+       <ComboBox x:Name="ObsCollectionBox" AutomationProperties.Name="Raccolta scene OBS" IsEditable="False" MinHeight="38" VerticalContentAlignment="Center"/>
+      </DockPanel>
+      <TextBlock x:Name="ObsTelemetryText" Text="Telemetria: in attesa di campioni" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,12"/>
+
       <Expander x:Name="ObsExpander" Header="Configurazione OBS" Foreground="{StaticResource TextBrush}" IsExpanded="True">
        <StackPanel Margin="0,12,0,0">
         <TextBlock Text="Eseguibile OBS (obs64.exe)" FontWeight="SemiBold" Margin="0,0,0,6"/>
@@ -77,6 +89,13 @@
         <TextBlock Text="Password WebSocket OBS" FontWeight="SemiBold" Margin="0,0,0,6"/>
         <PasswordBox x:Name="ObsPasswordBox" MaxLength="512" Margin="0,0,0,12"/>
         <CheckBox x:Name="ObsRemoteBox" Content="Consenti il controllo OBS dalla dashboard centrale" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
+        <CheckBox x:Name="ObsSelectionRemoteBox" Content="Consenti anche il cambio remoto di profilo e raccolta scene" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
+        <TextBlock Text="Scheda di rete da monitorare (upload/download)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+        <DockPanel Margin="0,0,0,12">
+         <Button DockPanel.Dock="Right" Content="Aggiorna elenco" Click="RefreshNetwork_Click" Margin="8,0,0,0" Background="#34465E" Foreground="{StaticResource TextBrush}"/>
+         <ComboBox x:Name="ObsNetworkBox" AutomationProperties.Name="Scheda di rete monitorata" IsEditable="False" MinHeight="38" VerticalContentAlignment="Center"/>
+        </DockPanel>
+
         <TextBlock Text="Nessuna password OBS viene inviata al server. Configura il server WebSocket locale nelle impostazioni di OBS (Strumenti). Non esporre la porta a Internet." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,12"/>
         <WrapPanel><Button x:Name="ObsSaveButton" Click="SaveObs_Click" Content="Salva e verifica configurazione" Margin="0,0,8,8"/><Button Click="DisableRemoteObs_Click" Content="Disattiva controllo remoto" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/></WrapPanel>
         <TextBlock x:Name="ObsSettingsText" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>

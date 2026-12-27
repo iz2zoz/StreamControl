@@ -276,3 +276,54 @@ submit(owner,obs_url,"stop_stream")
 require(obs_beat(obs_agent,obs_info,state="streaming",safe=False,enabled=False)["obs_command"] is None,"withdrawn consent cancels queued command")
 require("Annullato" in owner.req(obs_url,200),"cancellation visible")
 print("PASS: OBS telemetry, role check, local consent, close safety, target scope, one-time dispatch and idempotent result")
+
+# Version 0.2.1: optional catalog/telemetry, profile and collection selection.
+def details_beat(client,info,details=None,state="ready",enabled=True,safe=True,recording=False,result=None,expected=200):
+    payload={"agent_id":info["agent_id"],"hostname":"OBS-TEST","agent_version":"0.2.1",
+             "obs":{"state":state,"recording":recording,"safe_to_close":safe,"remote_enabled":enabled},
+             "obs_details":details}
+    if result is not None: payload["obs_result"]=result
+    response=client.req("/api.php?action=heartbeat",expected,body=payload,token=info["token"])
+    return json.loads(response)
+
+details={"selection_enabled":True,"profile":"HD","profiles":["HD","UHD <test>"],
+         "collection":"Messa","collections":["Messa","Concerto"],"stream_kbps":6400,
+         "up_kbps":7250,"down_kbps":1250,"nic":"Ethernet","fps":50,"cpu_pct":20,
+         "stream_skipped_delta":0,"congestion_pct":1}
+require(details_beat(obs_agent,obs_info,details=details)["obs_details_version"]==1,"details capability negotiated")
+html=owner.req(obs_url,200)
+require("UHD &lt;test&gt;" in html and "7,25 Mb/s" in html and "Telemetria istantanea" in html,"catalog escaped and telemetry visible")
+require("7,25 Mb/s" in owner.req("/index.php",200),"network telemetry visible on dashboard")
+submit(viewer,obs_url,"set_profile",target="UHD <test>",expected=403)
+html=submit(owner,obs_url,"set_profile",target="Not in catalog",expected=200)
+require("Comando non disponibile" in html,"reject profile outside catalog")
+details_beat(obs_agent,obs_info,details={**details,"selection_enabled":False})
+html=submit(owner,obs_url,"set_profile",target="UHD <test>",expected=200)
+require("Comando non disponibile" in html,"selection consent required")
+details_beat(obs_agent,obs_info,details=details,state="streaming",safe=False)
+html=submit(owner,obs_url,"set_profile",target="UHD <test>",expected=200)
+require("Comando non disponibile" in html,"profile change blocked during streaming")
+details_beat(obs_agent,obs_info,details=details)
+submit(owner,obs_url,"set_profile",target="UHD <test>")
+# Catalog changes between queue and claim.
+require(details_beat(obs_agent,obs_info,details={**details,"profiles":["HD"]})["obs_command"] is None,"catalog change cancels command")
+details_beat(obs_agent,obs_info,details=details)
+submit(owner,obs_url,"set_profile",target="UHD <test>")
+change=details_beat(obs_agent,obs_info,details=details)["obs_command"]
+require(change["action"]=="set_profile" and change["target"]=="UHD <test>","typed profile delivery")
+require(details_beat(obs_agent,obs_info,details=details)["obs_command"] is None,"profile command not redelivered")
+selected={**details,"profile":"UHD <test>"}
+details_beat(obs_agent,obs_info,details=selected,result={"id":change["id"],"outcome":"success","result_code":"verified"})
+submit(owner,obs_url,"set_collection",target="Concerto")
+cmd=details_beat(obs_agent,obs_info,details=selected)["obs_command"]
+require(cmd["action"]=="set_collection" and cmd["target"]=="Concerto","typed collection delivery")
+details_beat(obs_agent,obs_info,details={**selected,"collection":"Concerto"},result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
+require("Concerto" in owner.req(obs_url,200),"updated collection visible")
+details_beat(obs_agent,obs_info,details={**details,"up_kbps":-42},expected=400)
+# Old agents still work without supplying a catalog; stale catalog is removed.
+obs_beat(obs_agent,obs_info)
+html=owner.req(obs_url,200)
+require("Dati non disponibili o non aggiornati" in html,"old heartbeat invalidates details")
+html=submit(owner,obs_url,"set_profile",target="HD",expected=200)
+require("Comando non disponibile" in html,"no selection with legacy agent")
+print("PASS: optional telemetry, escaped catalog, consent, live-output block, actual target and legacy compatibility")
