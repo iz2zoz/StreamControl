@@ -1,0 +1,13 @@
+<?php
+// SOLO test locale CI. Non incluso nel pacchetto webapp. Non usare in produzione.
+if (getenv('SC_TEST_MODE') !== '1' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1' || php_sapi_name() !== 'cli-server') {
+    http_response_code(403); exit;
+}
+if (($_SERVER['HTTP_X_SC_TEST_TLS'] ?? '') === 'yes') $_SERVER['HTTPS']='on';
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+$allowed = ['/index.php','/setup.php','/api.php'];
+if (in_array($path, $allowed, true)) {
+    require __DIR__ . '/../webapp/public' . $path;
+    return true;
+}
+return false;
