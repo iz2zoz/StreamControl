@@ -20,29 +20,3 @@ Misure implementate nel sorgente, da verificare su Aruba:
   consenso locale, controlli per ruolo e stato, nessun comando arbitrario.
   La consegna è al massimo una volta; risultato incerto se manca conferma.
 
-Limiti e decisioni da convalidare:
-- Alpha a singola organizzazione, più account e postazioni. Non ci sono
-  permessi per singola regia; non creare account con query SQL.
-- TOTP non è resistente al phishing in tempo reale; passkey/WebAuthn,
-  e federazione identità sono futuri.
-- QR TOTP generato nel browser da asset JavaScript locale, oppure inserimento manuale; il seed non viene inviato a terzi.
-- Wizard DB protetto da prova di scrittura FTP monouso e CSRF; config privato scritto in modo atomico, setup bloccato dopo il primo amministratore.
-- Il recupero amministrativo è possibile tramite altro amministratore o
-  prova di controllo hosting; la sicurezza di FTPS/SFTP è essenziale.
-  Non c'è invio di email automatico o recupero pubblico basato sulla sola email.
-  Vedi GESTIONE_UTENTI.md.
-- I limiti dei tentativi sono finestre fisse, non protezione DDoS;
-  protezione perimetrale e monitoraggio dipendono da Aruba. Il registro e
-  i pairing scaduti vanno curati con politica di retention prima della produzione.
-- L'agent può essere compromesso da processi eseguiti con lo stesso account;
-  la revoca invalida il token sul server, non blocca un PC compromesso.
-- L'agent e l'installer non sono firmati. Nessun test di penetrazione effettuato.
-- Le istruzioni e le soglie sono proposte tecniche iniziali, non una certificazione.
-- L'installazione in sottodirectory richiede prova che tutti i file privati
-  siano negati da Apache; preferire directory fuori document root.
-
-Riferimenti tecnici:
-- RFC 6238: https://www.rfc-editor.org/rfc/rfc6238
-- OWASP MFA: https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html
-- PHP session security: https://www.php.net/manual/en/session.security.ini.php
-- PHP password_hash: https://www.php.net/manual/en/function.password-hash.php
