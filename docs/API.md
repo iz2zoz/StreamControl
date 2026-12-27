@@ -9,7 +9,7 @@ o cookie richiesti all'agent. Nessun segreto deve essere inserito nell'URL.
 ## Pair
 Richiesta (valori illustrativi, codice reale 64 caratteri esadecimali):
 ```json
-{"pairing_code":"<codice monouso>","hostname":"REGIA-TEST","agent_version":"0.1.0"}
+{"pairing_code":"<codice monouso>","hostname":"REGIA-TEST","agent_version":"0.1.1"}
 ```
 Risposta 201:
 ```json
@@ -24,7 +24,7 @@ Header `X-StreamControl-Token: <64 hex>` (header dedicato per non dipendere
 dal pass-through Apache di Authorization). Il client non segue redirect
 e verifica il certificato TLS normalmente.
 ```json
-{"agent_id":"<32 hex>","hostname":"REGIA-TEST","agent_version":"0.1.0"}
+{"agent_id":"<32 hex>","hostname":"REGIA-TEST","agent_version":"0.1.1"}
 ```
 Risposta 200:
 ```json

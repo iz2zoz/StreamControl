@@ -1,4 +1,4 @@
-# Piano collaudo 0.1.0
+# Piano collaudo 0.1.1
 
 ## Automatico (GitHub Actions)
 - Lint di tutti i file PHP.
@@ -19,7 +19,9 @@
 |---|---|---|
 | HTTPS, URL HTTP | HTTPS valido; HTTP respinto | da eseguire |
 | Directory privata | schema.sql, config.example.php, listing inaccessibili | da eseguire |
+| Wizard nuovo | prova FTP monouso, DB verificato, config 0600; seconda installazione negata | da eseguire |
 | Setup | schema creato e primo utente; reinstallazione negata | da eseguire |
+| QR TOTP | scansione con app, codice funzionante, fallback manuale | da eseguire |
 | TOTP | password da sola non basta; codice accettato una volta | da eseguire |
 | Recovery | stesso codice non riutilizzabile | da eseguire |
 | Credenziali errate ripetute | rate limit / 429 | da eseguire |
@@ -27,6 +29,9 @@
 | Due PC | due codici e due postazioni distinte | da eseguire |
 | Codice riutilizzato | 401, nessuna nuova regia | da eseguire |
 | Codice scaduto/annullato | 401 | da eseguire |
+| Avvio automatico | login Windows apre agent associato; opzione disabilitata lo impedisce | da eseguire |
+| Tray | minimizza/chiudi in tray conserva heartbeat; Esci ferma processo | da eseguire |
+| Aggiornamento 0.1.0 | config, MFA, agent.dat, righe DB invariati | da eseguire |
 | Agent riavviato | stessa regia, senza ripairing | da eseguire |
 | Cavo/rete scollegata | stato ritardo/offline, retry progressivo | da eseguire |
 | Rete ripristinata | online automaticamente | da eseguire |
@@ -38,7 +43,7 @@
 | Nessun OBS | non accede ad OBS né avvia streaming | da eseguire |
 | Build Windows | exe e setup avviati come utente standard | da eseguire |
 
-Se i test passano, congelare il tag v0.1.0-alpha e aprire la milestone 0.2
+Se i test passano, congelare il tag v0.1.1-alpha e aprire la milestone 0.2
 (OBS WebSocket in locale, comandi strettamente enumerati, verifica dello
 stato effettivo, nessuna esecuzione arbitraria).
 

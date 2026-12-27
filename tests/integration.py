@@ -2,15 +2,17 @@
 import base64, hashlib, hmac, http.client, json, os, re, struct, time
 from http.cookies import SimpleCookie
 from urllib.parse import urlencode
+from pathlib import Path
 
 HOST = "127.0.0.1"
 PORT = int(os.getenv("SC_TEST_PORT", "8089"))
-SETUP_KEY = os.environ["SC_TEST_SETUP_KEY"]
+SETUP_KEY = os.getenv("SC_TEST_SETUP_KEY", "")
+WIZARD = os.getenv("SC_TEST_SETUP_MODE") == "wizard"
 EMAIL = "test@streamcontrol.invalid"
 PASSWORD = "Test suite password 0.1!"
 
 def code(secret, counter=None):
-    if counter is None: counter = int(time()) // 30
+    if counter is None: counter = int(time.time()) // 30
     digest = hmac.new(base64.b32decode(secret), struct.pack(">Q", counter), hashlib.sha1).digest()
     off = digest[-1] & 15
     return f"{(struct.unpack('>I', digest[off:off+4])[0] & 0x7fffffff) % 1000000:06d}"
@@ -49,16 +51,51 @@ def require(test, name):
 
 admin=Client()
 admin.req("/index.php",403,tls=False)
-csrf,_=admin.csrf("/setup.php")
-admin.req("/setup.php",403,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":"wrong"})
-admin.req("/setup.php",303,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":csrf})
+if WIZARD:
+    admin.req("/index.php",303)
+    csrf,_=admin.csrf("/install.php")
+    unauthorized=Client()
+    othercsrf,_=unauthorized.csrf("/install.php")
+    params={"action":"database","csrf":othercsrf,"db_host":"127.0.0.1","db_port":"3306",
+            "db_name":"streamcontrol_test","db_user":"sc_test","db_password":"ci-only-user-password",
+            "base_url":"https://127.0.0.1:8089","timezone":"Europe/Rome"}
+    unauthorized.req("/install.php",200,form=params)
+    require(not Path("webapp/private/config.php").exists(),"database form protected before activation")
+    proof=admin.req("/install.php",200,form={"action":"download","csrf":csrf}).strip()
+    require(bool(re.fullmatch(r"[a-f0-9]{64}",proof)),"one-time authorization download")
+    proof_path=Path("webapp/private") / ("sc-install-"+proof+".key")
+    proof_path.write_text(proof+"\n")
+    try:
+        unauthorized.req("/install.php",200,form={"action":"activate","csrf":othercsrf})
+        require(proof_path.exists(),"another session cannot consume proof")
+        admin.req("/install.php",303,form={"action":"activate","csrf":csrf})
+        require(not proof_path.exists(),"proof consumed")
+        csrf,_=admin.csrf("/install.php")
+        params["csrf"]=csrf
+        admin.req("/install.php",200,form=dict(params,db_host="127.0.0.1;dbname=bad"))
+        require(not Path("webapp/private/config.php").exists(),"invalid DSN rejected")
+        admin.req("/install.php",303,form=params)
+        require(Path("webapp/private/config.php").exists(),"wizard wrote private config")
+        unauthorized.req("/install.php",404)
+        csrf,_=admin.csrf("/setup.php")
+        admin.req("/setup.php",303,form={"action":"unlock","csrf":csrf})
+    finally:
+        proof_path.unlink(missing_ok=True)
+else:
+    csrf,_=admin.csrf("/setup.php")
+    admin.req("/setup.php",403,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":"wrong"})
+    admin.req("/setup.php",303,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":csrf})
 csrf,html=admin.csrf("/setup.php")
 secret=re.search(r'<pre class="secret">([A-Z2-7]{32})</pre>',html)[1]
-counter=int(time())//30
+require("totp-qr.js" in html and 'id="totp-qr"' in html,"local MFA QR present")
+counter=int(time.time())//30
 html=admin.req("/setup.php",200,form={"action":"create","csrf":csrf,"email":EMAIL,"password":PASSWORD,"confirm":PASSWORD,"otp":code(secret,counter)})
 recovery=re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{8}){3}",html)
 require(len(recovery)==10,"setup + 10 recovery codes")
 admin.req("/setup.php",404)
+if WIZARD:
+    config=Path("webapp/private/config.php").read_text()
+    require("'setup_enabled' => false" in config and "'setup_key' => ''" in config,"wizard locked automatically")
 csrf,_=admin.csrf()
 admin.req("/index.php",200,form={"action":"login","csrf":csrf,"email":EMAIL,"password":PASSWORD,"otp":"bad"})
 # Login using the next time step, permissible within the +/- 1 window and not reused by setup.

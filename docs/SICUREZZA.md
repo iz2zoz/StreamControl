@@ -19,7 +19,8 @@ Limiti e decisioni da convalidare:
   Non creare account multipli direttamente con query SQL.
 - TOTP non è resistente al phishing in tempo reale; passkey/WebAuthn,
   gestione identità e recupero amministrativo controllato sono futuri.
-- Seed TOTP inserito a mano (nessun provider QR; segreto non passa a terzi).
+- QR TOTP generato nel browser da asset JavaScript locale, oppure inserimento manuale; il seed non viene inviato a terzi.
+- Wizard DB protetto da prova di scrittura FTP monouso e CSRF; config privato scritto in modo atomico, setup bloccato dopo il primo amministratore.
 - Per un amministratore bloccato non esiste ancora flusso di reset/reset MFA.
 - I limiti dei tentativi sono finestre fisse, non protezione DDoS;
   protezione perimetrale e monitoraggio dipendono da Aruba. Il registro e

@@ -1,4 +1,4 @@
-# Webapp: installazione di prova su Aruba (0.1.0)
+# Webapp: installazione su Aruba (0.1.1)
 
 ## Requisiti prima di caricare
 - Hosting Linux/Apache, PHP 8.2 o successivo a 64 bit (preferire una versione
@@ -10,7 +10,7 @@
 - Certificato HTTPS valido per l'URL effettivo (incluso sottodominio).
 - Il server PHP deve vedere `$_SERVER['HTTPS'] = on` o `1`. Non si accettano
   header X-Forwarded-Proto provenienti dal client.
-- Nessun cron richiesto in 0.1. Il dominio, il piano, il database e le estensioni
+- Nessun cron richiesto in 0.1.1. Il dominio, il piano, il database e le estensioni
   PHP di Aruba devono essere verificati nell'account; non sono stati rilevati
   o configurati automaticamente.
 
@@ -34,7 +34,51 @@ e verifica che entrambi i .htaccess siano stati caricati.
 Non caricare test, .git, zip del codice completo o configurazioni di backup
 nella directory pubblica.
 
-## Configurazione
+## Installazione guidata consigliata (nuove installazioni)
+
+Non occorre modificare config.php: il wizard lo crea al salvataggio.
+Per aggiornare un sito 0.1.0 già installato, segui [AGGIORNAMENTO_0.1.1.md](AGGIORNAMENTO_0.1.1.md), **senza reinstallare**.
+
+1. Carica webapp/public e webapp/private come descritto sopra. Verifica con
+   un browser che l'accesso diretto via HTTP a private/schema.sql restituisca
+   403 o 404. Preferisci private fuori document root. Non procedere se la
+   cartella privata è esposta. PHP deve poter scrivere in private; non usare 777.
+2. Apri in HTTPS l'URL pubblico: se manca config.php, verrai indirizzato a
+   install.php. Premi **Scarica file di autorizzazione**. Non modificare
+   il file sc-install-… .key. Caricalo nella cartella private mediante FTPS/SFTP
+   o file manager; usa la stessa scheda del browser e premi Verifica autorizzazione.
+   La prova vale 15 minuti, è legata alla sessione e viene rimossa dal server
+   appena consumata. Elimina eventuali file sc-install-*.key scaduti e la copia
+   locale. Nessun file di autorizzazione va caricato nella cartella pubblica.
+3. Inserisci host, porta, nome database, utente e password del database Aruba,
+   URL HTTPS reale (es. https://donluca.it/SC/public) e fuso orario.
+   Il database deve essere dedicato e non contenere già tabelle sc_.
+   Il server verifica la connessione, genera app_key e setup_key con random_bytes
+   e salva atomicamente config.php (permessi 0600 per quanto supportato).
+   Non vengono mostrati i segreti delle chiavi server. Non sono inviati a terzi.
+4. Prosegui con **Verifica e inizializza database**: la chiave di installazione
+   è già valida nella sessione. Vengono create le tabelle e compare il modulo
+   amministratore. Inserisci l'email, poi inquadra il QR TOTP con l'autenticatore.
+   La chiave testuale rimane disponibile come alternativa. Il QR è generato con
+   codice JavaScript locale, non usa API o CDN. Inserisci password e codice TOTP.
+5. Conserva offline i dieci codici di recupero. Il wizard disabilita
+   automaticamente setup nel config; se il salvataggio finale non riesce,
+   il database blocca comunque una seconda installazione e la pagina indica
+   la procedura manuale di disabilitazione.
+6. Accedi con il successivo codice TOTP. Conserva un backup cifrato di config.php
+   e database insieme (app_key è indispensabile per decifrare il TOTP).
+   Non committare o trasferire config.php in cartelle pubbliche.
+
+Se il browser viene chiuso dopo la scrittura del config ma prima della creazione
+dell'amministratore, puoi leggere setup_key nel file privato tramite FTP e
+completare setup.php manualmente. Non eliminare config.php se sono già state
+create le tabelle: contiene la chiave di cifratura e i parametri del database.
+
+Se il provider non permette a PHP di scrivere/rimuovere file in private oppure
+di applicare permessi sicuri, usa la procedura manuale qui sotto. Non modificare
+i controlli di sicurezza o il blocco HTTPS.
+
+## Configurazione manuale (alternativa / installazione precedente)
 1. Da PC copia `webapp/private/config.example.php` in `config.php`.
 2. Compila db_host, db_port, db_name, db_user, db_password con i parametri
    del database Aruba. Il DSN usa l'host fornito da Aruba, spesso diverso da

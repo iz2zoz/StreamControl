@@ -1,4 +1,4 @@
-# Agent Windows 0.1.0
+# Agent Windows 0.1.1
 
 ## Esecuzione / associazione
 Target Windows 10/11 x64 compatibile con .NET 10. Questa alpha è una normale
@@ -8,14 +8,17 @@ Nessuna comunicazione con OBS in questo rilascio.
 
 1. Compila il progetto o scarica l'artefatto compilato da GitHub Actions.
 2. Avvia `StreamControl.Agent.exe` dalla cartella portabile oppure l'installer
-   `StreamControl-Agent-0.1.0-win-x64-setup.exe` se la build è riuscita.
+   `StreamControl-Agent-0.1.1-win-x64-setup.exe` se la build è riuscita.
 3. Nella webapp, generare un codice di associazione (validità 10 minuti).
 4. Nell'agent, inserire l'URL HTTPS (directory pubblica, non index.php),
    incollare il codice monouso e premere **Associa postazione**.
 5. La schermata mostra la regia assegnata e l'esito del contatto.
    La webapp deve mostrare Online, hostname e versione.
-6. Lasciare la finestra aperta o minimizzata: chiuderla ferma gli heartbeat.
-   Non è prevista partenza automatica, tray o esecuzione a utente disconnesso.
+6. Nel pannello Impostazioni applicazione puoi abilitare l'avvio automatico al
+   login e l'avvio senza finestra. Se abiliti anche la chiusura/minimizzazione
+   in tray il processo continua a funzionare quando nascondi la finestra.
+   Per terminare gli heartbeat, usa «Esci dall'agent». Non è un servizio:
+   alla disconnessione dell'utente il processo si chiude.
 7. Riavviare l'applicazione: riprende la stessa associazione senza nuovo codice.
    Le credenziali sono protette con DPAPI legata all'utente Windows e salvate in
    `%LOCALAPPDATA%\StreamControl\agent.dat`. Non copiarle su altri PC o utenti.
@@ -25,6 +28,10 @@ quella remota. Revocare anche la regia sulla dashboard, poi generare un nuovo
 codice se desiderato. La revoca blocca ulteriori heartbeat. Se la risposta
 di pairing si perde prima del salvataggio, può essere creata una postazione
 orfana: revocarla dalla dashboard e ripetere l'associazione.
+
+## Aggiornamento dalla 0.1.0
+Vedi [AGGIORNAMENTO_0.1.1.md](AGGIORNAMENTO_0.1.1.md). Prima di aggiornare
+chiudi completamente l'agent, anche dalla tray. Il file credenziali è invariato.
 
 ## Compilazione locale (PC Windows)
 Installa .NET 10 SDK x64 e, per l'installer, Inno Setup 6.

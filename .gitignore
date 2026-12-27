@@ -1,0 +1,12 @@
+webapp/private/config.php
+*.local
+**/bin/
+**/obj/
+.vs/
+dist/
+*.pfx
+*.key
+__pycache__/
+*.pyc
+webapp/private/.install.lock
+webapp/private/.config-*.php

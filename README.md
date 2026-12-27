@@ -1,27 +1,32 @@
-# StreamControl — 0.1.0 alpha
+# StreamControl — 0.1.1 alpha
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e non usa ancora le API YouTube.
 
-## Cosa c'è nella prima alpha
+## Cosa c'è nella versione 0.1.1
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
-- Installazione del primo amministratore protetta da una chiave casuale; login
+- Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
   obbligatoriamente con password più TOTP oppure codice di recupero monouso.
 - Dashboard delle macchine: online, in ritardo, offline, revocata; host, versione,
   ultimo heartbeat; aggiornamento automatico e registro delle attività.
 - Associazione con codice casuale di 256 bit, valido 10 minuti; annullamento e revoca.
 - Agent WPF Windows 64 bit: HTTPS outbound, credenziali protette con DPAPI CurrentUser,
   heartbeat ogni 30 secondi e retry progressivo se manca la rete.
+- Icona Windows, tray, opzioni per avvio automatico al login e background.
 - Ricette di compilazione .NET 10 e installer Inno Setup; GitHub Actions per
   test, pacchetto webapp, build Windows portabile e installer.
 
 **Non ancora presente:** OBS WebSocket, avvio/chiusura OBS, scheduling, palinsesto
 locale SQLite, YouTube OAuth, miniature, ruoli e multi-organizzazione, passkey,
-account multipli, cambio/reset MFA da interfaccia, tray icon/servizio/autostart,
+account multipli, cambio/reset MFA da interfaccia, servizio Windows a utente disconnesso,
 internazionalizzazione completa. Queste funzionalità appartengono alle milestone
 successive; la 0.1 non trasmetterà né modificherà dirette.
+
+## Aggiornamento
+
+[Guida per aggiornare da 0.1.0 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.1.1.md).
 
 ## Avvio rapido
 

@@ -1,0 +1,11 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {matrix,uri}=require('../webapp/public/assets/totp-qr.js');
+const secret='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+const value=uri(secret,'test+1@example.invalid');
+assert.equal(value, 'otpauth://totp/StreamControl:test%2B1%40example.invalid?secret='+secret+'&issuer=StreamControl&algorithm=SHA1&digits=6&period=30');
+const qr=matrix(value);
+assert(qr.length>=21 && qr.every(row=>row.length===qr.length && row.every(v=>typeof v==='boolean')));
+assert(qr[0][0] && qr[0][6] && qr[6][0] && qr[3][3]);
+assert.throws(()=>uri('bad',''));
+console.log('PASS: URI TOTP, QR matrix + finder pattern, invalid secret rejected.');

@@ -1,4 +1,6 @@
 using System.IO;
+using System.ComponentModel;
+using Forms = System.Windows.Forms;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -15,14 +17,25 @@ public partial class MainWindow : Window
     private Credentials? _credentials;
     private bool _busy, _closed, _blocked, _storeError;
     private int _failures;
-    public MainWindow()
+    private Preferences _preferences = new();
+    private readonly bool _autoStarted;
+    private Forms.NotifyIcon? _tray;
+    private Forms.ContextMenuStrip? _trayMenu;
+    private System.Drawing.Icon? _trayIcon;
+    private bool _exitRequested, _loaded;
+    public MainWindow(bool autoStarted = false)
     {
         InitializeComponent();
+        _autoStarted = autoStarted;
         _timer.Tick += async (_, _) => await HeartbeatAsync();
     }
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        if (_loaded) return;
+        _loaded = true;
         HostText.Text = Environment.MachineName;
+        LoadSettings();
+        CreateTray();
         try { _credentials = CredentialStore.Load(); }
         catch (Exception)
         {
@@ -33,6 +46,7 @@ public partial class MainWindow : Window
         {
             ServerBox.Text = _credentials.Server;
             LabelText.Text = "Regia: " + _credentials.Label;
+            if (_autoStarted && _preferences.StartHidden && _tray is not null) HideToTray();
             await HeartbeatAsync();
         }
         RefreshControls();
@@ -40,11 +54,14 @@ public partial class MainWindow : Window
     private void Window_Closed(object? sender, EventArgs e)
     {
         _closed = true; _timer.Stop(); _stop.Cancel(); _api.Dispose();
+        if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
+        _trayMenu?.Dispose(); _trayIcon?.Dispose();
     }
     private void SetStatus(string status, string detail, string color)
     {
         if (_closed) return;
         StatusText.Text = status; DetailText.Text = detail;
+        if (_tray is not null) _tray.Text = "StreamControl Agent · " + status;
         StatusBadge.Background = (Brush)new BrushConverter().ConvertFromString(color)!;
     }
     private void RefreshControls()
@@ -98,6 +115,7 @@ public partial class MainWindow : Window
         try
         {
             var result = await _api.HeartbeatAsync(_credentials,_stop.Token);
+            if (_closed) return;
             _failures = 0; LabelText.Text = "Regia: " + result.Label;
             MarkOnline(result.ServerUtc,result.Interval);
         }
@@ -108,6 +126,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (_closed) return;
             _failures = Math.Min(5,_failures+1);
             int seconds = Math.Min(300,30 * (1 << _failures));
             SetStatus("Connessione assente",SafeError(ex) + $" Nuovo tentativo tra {seconds} s.","#493C23");
@@ -140,4 +159,94 @@ public partial class MainWindow : Window
         catch (Exception) { SetStatus("Errore","Impossibile rimuovere le credenziali locali.","#402B35"); }
         RefreshControls();
     }
+    private void LoadSettings()
+    {
+        try
+        {
+            _preferences = PreferencesStore.Load();
+            AutoStartBox.IsChecked = PreferencesStore.StartupCommand() is not null;
+            if (AutoStartBox.IsChecked == true && !PreferencesStore.StartupMatches())
+                SettingsStatus.Text = "L'avvio automatico punta a un'altra posizione. Salva per aggiornarlo.";
+        }
+        catch (Exception)
+        {
+            SettingsStatus.Text = "Impostazioni non leggibili. Verifica e salva di nuovo.";
+        }
+        StartHiddenBox.IsChecked = _preferences.StartHidden;
+        CloseToTrayBox.IsChecked = _preferences.CloseToTray;
+    }
+    private void SaveSettings_Click(object sender,RoutedEventArgs e)
+    {
+        var next = new Preferences(StartHiddenBox.IsChecked == true, CloseToTrayBox.IsChecked == true);
+        try
+        {
+            PreferencesStore.Save(next);
+            _preferences = next;
+            PreferencesStore.SetStartup(AutoStartBox.IsChecked == true);
+            SettingsStatus.Text = "Impostazioni salvate.";
+        }
+        catch (Exception)
+        {
+            SettingsStatus.Text = "Salvataggio non completo. Verifica il Registro e riprova.";
+            try { AutoStartBox.IsChecked = PreferencesStore.StartupCommand() is not null; } catch { }
+        }
+    }
+    private void CreateTray()
+    {
+        try
+        {
+            using var stream = Application.GetResourceStream(new Uri("Assets/StreamControl.ico",UriKind.Relative))?.Stream
+                ?? throw new InvalidDataException("Icona mancante.");
+            using var loaded = new System.Drawing.Icon(stream);
+            _trayIcon = (System.Drawing.Icon)loaded.Clone();
+            _trayMenu = new Forms.ContextMenuStrip();
+            _trayMenu.Items.Add("Apri StreamControl",null,(_,_) => Dispatcher.Invoke(ShowFromTray));
+            _trayMenu.Items.Add("Sincronizza ora",null,(_,_) => Dispatcher.BeginInvoke(new Action(async () => await HeartbeatAsync())));
+            _trayMenu.Items.Add(new Forms.ToolStripSeparator());
+            _trayMenu.Items.Add("Esci dall'agent",null,(_,_) => Dispatcher.Invoke(ExitAgent));
+            _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = "StreamControl Agent", ContextMenuStrip = _trayMenu, Visible = true };
+            _tray.DoubleClick += (_,_) => Dispatcher.Invoke(ShowFromTray);
+        }
+        catch (Exception)
+        {
+            _tray?.Dispose(); _tray = null;
+            _trayMenu?.Dispose(); _trayMenu = null;
+            _trayIcon?.Dispose(); _trayIcon = null;
+            SettingsStatus.Text = "Area di notifica non disponibile; la finestra resterà accessibile.";
+        }
+    }
+    internal void ShowFromTray()
+    {
+        if (_closed || _exitRequested) return;
+        Show(); WindowState = WindowState.Normal; Activate();
+    }
+    private void HideToTray()
+    {
+        if (_tray is null) return;
+        Hide();
+        WindowState = WindowState.Normal;
+    }
+    private void Window_StateChanged(object? sender,EventArgs e)
+    {
+        if (_loaded && !_exitRequested && _preferences.CloseToTray && WindowState == WindowState.Minimized)
+            HideToTray();
+    }
+    private void Window_Closing(object? sender,CancelEventArgs e)
+    {
+        if (!_exitRequested && _preferences.CloseToTray && _tray is not null)
+        {
+            e.Cancel = true;
+            HideToTray();
+        }
+    }
+    internal void AllowShutdown() => _exitRequested = true;
+    private void ExitAgent()
+    {
+        if (_closed) return;
+        ShowFromTray();
+        if (MessageBox.Show(this,"Terminare StreamControl Agent? Gli heartbeat si fermeranno.",
+            "StreamControl",MessageBoxButton.YesNo,MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _exitRequested = true; Close();
+    }
+    private void Exit_Click(object sender,RoutedEventArgs e) => ExitAgent();
 }

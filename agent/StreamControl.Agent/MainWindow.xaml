@@ -1,14 +1,14 @@
 <Window x:Class="StreamControl.Agent.MainWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="StreamControl Agent" Width="720" Height="640" MinWidth="490" MinHeight="480"
+ Title="StreamControl Agent" Icon="Assets/StreamControl.ico" Width="760" Height="760" MinWidth="490" MinHeight="480"
  WindowStartupLocation="CenterScreen" Background="{StaticResource BackgroundBrush}"
- FontFamily="Segoe UI" Foreground="{StaticResource TextBrush}" Loaded="Window_Loaded" Closed="Window_Closed">
+ FontFamily="Segoe UI" Foreground="{StaticResource TextBrush}" Loaded="Window_Loaded" Closed="Window_Closed" Closing="Window_Closing" StateChanged="Window_StateChanged">
  <Grid>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.1.0 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.1.1 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -48,7 +48,21 @@
        <Button x:Name="SyncButton" Click="Sync_Click" Content="Sincronizza ora" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8" IsEnabled="False"/>
        <Button x:Name="ForgetButton" Click="Forget_Click" Content="Scollega in locale" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8" IsEnabled="False"/>
       </WrapPanel>
-      <TextBlock Text="La chiusura dell'agent interrompe gli heartbeat. Questa alpha non controlla ancora OBS." Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+      <TextBlock Text="Questa alpha non controlla ancora OBS." Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+     </StackPanel>
+    </Border>
+   <Border BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource PanelBrush}" Padding="18" CornerRadius="12" Margin="0,18,0,0">
+     <StackPanel>
+      <TextBlock Text="Impostazioni applicazione" FontWeight="SemiBold" FontSize="18" Margin="0,0,0,12"/>
+      <CheckBox x:Name="AutoStartBox" Foreground="{StaticResource TextBrush}" Content="Avvia automaticamente all'accesso a Windows" Margin="0,0,0,12"/>
+      <CheckBox x:Name="StartHiddenBox" Foreground="{StaticResource TextBrush}" Content="All'accesso, avvia nell'area di notifica (senza finestra)" Margin="0,0,0,12"/>
+      <CheckBox x:Name="CloseToTrayBox" Foreground="{StaticResource TextBrush}" Content="Minimizza o chiudi la finestra mantenendo l'agent attivo" Margin="0,0,0,12"/>
+      <TextBlock Text="L'icona nell'area di notifica permette di riaprire l'agent o terminarlo. L'avvio automatico è per l'utente Windows corrente." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,12"/>
+      <WrapPanel>
+       <Button Click="SaveSettings_Click" Content="Salva impostazioni" Margin="0,0,8,8"/>
+       <Button Click="Exit_Click" Content="Esci dall'agent" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+      </WrapPanel>
+      <TextBlock x:Name="SettingsStatus" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,5,0,0"/>
      </StackPanel>
     </Border>
    </StackPanel>
