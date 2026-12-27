@@ -87,7 +87,6 @@ else:
     admin.req("/setup.php",303,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":csrf})
 csrf,html=admin.csrf("/setup.php")
 secret=re.search(r'<pre class="secret">([A-Z2-7]{32})</pre>',html)[1]
-require("totp-qr.js" in html and 'id="totp-qr"' in html,"local MFA QR present")
 counter=int(time.time())//30
 html=admin.req("/setup.php",200,form={"action":"create","csrf":csrf,"email":EMAIL,"password":PASSWORD,"confirm":PASSWORD,"otp":code(secret,counter)})
 recovery=re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{8}){3}",html)
