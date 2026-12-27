@@ -1282,7 +1282,7 @@ function uri(secret,email) {
 if (typeof module !== "undefined" && module.exports) module.exports={matrix,uri};
 if (!root.document) return;
 const canvas=root.document.getElementById("totp-qr"), msg=root.document.getElementById("qr-message");
-const email=root.document.querySelector('input[name="email"]'), secret=root.document.querySelector("pre.secret")?.textContent.trim();
+const email=root.document.querySelector('input[name="email"]'), secret=(root.document.querySelector("pre[data-totp-secret]") || root.document.querySelector("pre.secret"))?.textContent.trim();
 if(!canvas || !email || !secret) return;
 function draw(){
  try {

@@ -2,6 +2,8 @@
 declare(strict_types=1);
 define('SC_API', true);
 require dirname(__DIR__) . '/private/bootstrap.php';
+require dirname(__DIR__).'/private/accounts.php';
+require dirname(__DIR__).'/private/obs.php';
 header('Content-Type: application/json; charset=utf-8');
 function reply(int $status, array $body): never {
     http_response_code($status); echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR); exit;
@@ -44,13 +46,29 @@ if ($action === 'heartbeat') {
     $id = param($body,'agent_id',32);
     if (!preg_match('/^[0-9a-f]{32}$/D',$id)) reply(400,['error'=>'invalid_agent_id']);
     $hostname = param($body,'hostname',100); $version = param($body,'agent_version',40);
+    $hasObs=array_key_exists('obs',$body);
+    $snapshot=$body['obs']??null;$result=$body['obs_result']??null;
+    if($hasObs && !obsSnapshotValid($snapshot))reply(400,['error'=>'invalid_obs_status']);
+    if($result!==null && (!$hasObs || !is_array($result) || !is_string($result['id']??null)
+       || !preg_match('/^[0-9a-f]{32}$/D',$result['id']) || !in_array($result['outcome']??null,['success','rejected','uncertain'],true)
+       || !is_string($result['result_code']??null) || !isset(OBS_RESULTS[$result['result_code']])))
+       reply(400,['error'=>'invalid_obs_result']);
+    if($hasObs) {
+        // Authenticate before doing schema work; recheck while holding the row lock.
+        if(!q('SELECT id FROM sc_agents WHERE id=? AND token_hash=? AND revoked_at IS NULL',[$id,tokenHash($token)])->fetchColumn())reply(401,['error'=>'unauthorized_or_revoked']);
+        ensureAccountsSchema();ensureObsSchema();
+    }
     $db->beginTransaction();
     try {
+        if($hasObs)accountLock();
         $a = q('SELECT label,revoked_at FROM sc_agents WHERE id=? AND token_hash=? FOR UPDATE', [$id,tokenHash($token)])->fetch();
         if (!$a || $a['revoked_at'] !== null) { $db->rollBack(); reply(401,['error'=>'unauthorized_or_revoked']); }
         q('UPDATE sc_agents SET last_seen=UTC_TIMESTAMP(),hostname=?,agent_version=? WHERE id=?', [$hostname,$version,$id]);
+        $command=$hasObs?obsHeartbeat($id,$snapshot,$result):null;
         $db->commit();
-        reply(200,['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')]);
+        $response=['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>$hasObs&&$snapshot['remote_enabled']?10:30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')];
+        if($hasObs){$response['obs_protocol']=1;$response['obs_command']=$command;if($result!==null)$response['obs_result_ack']=$result['id'];}
+        reply(200,$response);
     } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
 }
 reply(404,['error'=>'unknown_action']);

@@ -1,4 +1,4 @@
-# Piano collaudo 0.1.1
+# Piano collaudo 0.2.0
 
 ## Automatico (GitHub Actions)
 - Lint di tutti i file PHP.
@@ -8,6 +8,7 @@
 - `tests/integration.py` con MySQL nuovo, PHP server di loopback e router
   solo CI: setup, TOTP, recovery, CSRF, pairing, replay, heartbeat, revoca.
   Il router CI simula la variabile HTTPS: non esegue TLS reale. Non deployarlo.
+- Test mock OBS WebSocket con server locale e test telemetria/coda HTTP.
 - Dotnet publish self-contained x64 + compilazione Inno Setup.
 - Gli artefatti devono essere scaricati solo dopo una run CI verde.
 - I test automatici richiedono ambienti con i runtime indicati; il codice
@@ -40,12 +41,12 @@
 | Revoca durante heartbeat | dopo revoca nessun refresh accettato | da eseguire |
 | Sessione inattiva | scade dopo 30 min anche se refresh automatico | da eseguire |
 | Dashboard | ora Europe/Rome, stati e registro coerenti | da eseguire |
-| Nessun OBS | non accede ad OBS né avvia streaming | da eseguire |
+| Nessun OBS configurato | stato non configurato, comandi disabilitati | da eseguire |
+| OBS configurato | vedi checklist GESTIONE_OBS.md, controllo locale e remoto | da eseguire |
 | Build Windows | exe e setup avviati come utente standard | da eseguire |
 
-Se i test passano, congelare il tag v0.1.1-alpha e aprire la milestone 0.2
-(OBS WebSocket in locale, comandi strettamente enumerati, verifica dello
-stato effettivo, nessuna esecuzione arbitraria).
+Se i test passano, congelare il tag v0.2.0-alpha e aprire la milestone
+del palinsesto e della schedulazione.
 
 ## Risorse tecniche
 - .NET publish self-contained: https://learn.microsoft.com/dotnet/core/deploying/

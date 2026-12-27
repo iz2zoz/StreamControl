@@ -1,4 +1,4 @@
-# Webapp: installazione su Aruba (0.1.1)
+# Webapp: installazione su Aruba (0.2.0)
 
 ## Requisiti prima di caricare
 - Hosting Linux/Apache, PHP 8.2 o successivo a 64 bit (preferire una versione
@@ -10,7 +10,7 @@
 - Certificato HTTPS valido per l'URL effettivo (incluso sottodominio).
 - Il server PHP deve vedere `$_SERVER['HTTPS'] = on` o `1`. Non si accettano
   header X-Forwarded-Proto provenienti dal client.
-- Nessun cron richiesto in 0.1.1. Il dominio, il piano, il database e le estensioni
+- Nessun cron richiesto in 0.2.0. Il dominio, il piano, il database e le estensioni
   PHP di Aruba devono essere verificati nell'account; non sono stati rilevati
   o configurati automaticamente.
 
@@ -37,7 +37,7 @@ nella directory pubblica.
 ## Installazione guidata consigliata (nuove installazioni)
 
 Non occorre modificare config.php: il wizard lo crea al salvataggio.
-Per aggiornare un sito 0.1.0 già installato, segui [AGGIORNAMENTO_0.1.1.md](AGGIORNAMENTO_0.1.1.md), **senza reinstallare**.
+Per aggiornare un sito 0.1.0/0.1.1/0.1.2 già installato, segui [AGGIORNAMENTO_0.2.0.md](AGGIORNAMENTO_0.2.0.md), **senza reinstallare**.
 
 1. Carica webapp/public e webapp/private come descritto sopra. Verifica con
    un browser che l'accesso diretto via HTTP a private/schema.sql restituisca
@@ -138,8 +138,8 @@ i controlli di sicurezza o il blocco HTTPS.
 
 ## Backup e reset
 Backuppare insieme database e config (app_key inclusa, separata e cifrata).
-Non resettare il database con una regia operativa. Per l'alpha, se tutti i
-fattori sono persi, non c'è ancora un reset account via UI: il ripristino
-richiede il backup o una procedura amministrativa da definire e validare.
+Non resettare il database con una regia operativa. Se tutti i fattori
+sono persi, usa il reset amministrativo o la prova di controllo hosting
+descritta in GESTIONE_UTENTI.md.
 In ambiente di test dedicato, si può reinstallare con nuovo DB dopo avere
 revocato/dissociato gli agent; non applicare a dati di produzione.

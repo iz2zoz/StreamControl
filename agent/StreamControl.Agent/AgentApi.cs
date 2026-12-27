@@ -17,14 +17,17 @@ internal sealed record HeartbeatResponse(
     [property: JsonPropertyName("agent_id")] string AgentId,
     [property: JsonPropertyName("label")] string Label,
     [property: JsonPropertyName("heartbeat_seconds")] int Interval,
-    [property: JsonPropertyName("server_utc")] DateTimeOffset ServerUtc);
+    [property: JsonPropertyName("server_utc")] DateTimeOffset ServerUtc,
+    [property: JsonPropertyName("obs_protocol")] int ObsProtocol = 0,
+    [property: JsonPropertyName("obs_command")] ObsCommand? Command = null,
+    [property: JsonPropertyName("obs_result_ack")] string? ResultAck = null);
 internal sealed class ApiException(string message, HttpStatusCode status) : Exception(message)
 {
     public HttpStatusCode Status { get; } = status;
 }
 internal sealed class AgentApi : IDisposable
 {
-    public const string Version = "0.1.1";
+    public const string Version = "0.2.0";
     private readonly HttpClient _client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
@@ -56,11 +59,11 @@ internal sealed class AgentApi : IDisposable
             throw new InvalidDataException("Risposta di associazione non valida.");
         return result;
     }
-    public async Task<HeartbeatResponse> HeartbeatAsync(Credentials credentials, CancellationToken ct)
+    public async Task<HeartbeatResponse> HeartbeatAsync(Credentials credentials, ObsSnapshot obs, ObsCommandResult? obsResult, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post,Endpoint(credentials.Server,"heartbeat"))
         {
-            Content = JsonContent.Create(new { agent_id = credentials.AgentId, hostname = Environment.MachineName, agent_version = Version })
+            Content = JsonContent.Create(new { agent_id = credentials.AgentId, hostname = Environment.MachineName, agent_version = Version, obs, obs_result = obsResult })
         };
         request.Headers.Add("X-StreamControl-Token", credentials.Token);
         var result = await SendAsync<HeartbeatResponse>(request,ct);

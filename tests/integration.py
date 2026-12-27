@@ -87,6 +87,7 @@ else:
     admin.req("/setup.php",303,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":csrf})
 csrf,html=admin.csrf("/setup.php")
 secret=re.search(r'<pre class="secret">([A-Z2-7]{32})</pre>',html)[1]
+require("totp-qr.js" in html and 'id="totp-qr"' in html,"local MFA QR present")
 counter=int(time.time())//30
 html=admin.req("/setup.php",200,form={"action":"create","csrf":csrf,"email":EMAIL,"password":PASSWORD,"confirm":PASSWORD,"otp":code(secret,counter)})
 recovery=re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{8}){3}",html)
@@ -132,3 +133,146 @@ csrf,_=admin.csrf()
 html=admin.req("/index.php",200,form={"action":"login","csrf":csrf,"email":EMAIL,"password":PASSWORD,"otp":recovery[0]})
 require("Credenziali o secondo fattore non validi" in html,"recovery code single-use")
 print("PASS: integration suite")
+
+# Account lifecycle, including actual server-side authorization checks.
+def login(client,email,password,otp):
+    c,_=client.csrf()
+    client.req("/index.php",303,form={"action":"login","csrf":c,"email":email,"password":password,"otp":otp})
+def submit(client,path,action,expected=303,**values):
+    c,_=client.csrf(path)
+    return client.req(path,expected,form={"csrf":c,"action":action,**values})
+
+login(admin,EMAIL,PASSWORD,recovery[1])
+submit(admin,"/users.php","unlock",current_password=PASSWORD,current_otp=recovery[2])
+viewer_email="viewer@streamcontrol.invalid"
+submit(admin,"/users.php","invite",email=viewer_email,role="viewer")
+_,html=admin.csrf("/users.php")
+invite=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
+viewer=Client()
+submit(viewer,"/enroll.php","unlock",code=invite)
+_,html=viewer.csrf("/enroll.php")
+vsecret=re.search(r'<pre class="secret" data-totp-secret>([A-Z2-7]{32})</pre>',html)[1]
+vcount=int(time.time())//30
+html=submit(viewer,"/enroll.php","complete",expected=200,password=PASSWORD,confirm=PASSWORD,otp=code(vsecret,vcount))
+vcodes=re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{8}){3}",html)
+require(len(vcodes)==10,"viewer invited with own MFA")
+replay=Client()
+html=submit(replay,"/enroll.php","unlock",expected=200,code=invite)
+require("Codice non valido" in html,"invite single-use")
+login(viewer,viewer_email,PASSWORD,vcodes[0])
+viewer.req("/users.php",403)
+viewer.req("/index.php?view=audit",403)
+c,_=viewer.csrf()
+viewer.req("/index.php",403,form={"csrf":c,"action":"pair","label":"Viewer must not pair"})
+require("Accesso in consultazione" in viewer.req("/index.php",200),"viewer read-only authorization")
+new_password="New user password 0.1.2!"
+html=submit(viewer,"/account.php","password",expected=200,current_password=PASSWORD,current_otp=vcodes[1],new_password=new_password,confirm=new_password)
+require("Password aggiornata" in html,"self-service password change")
+# Locate target row ID from admin form, scoped to the viewer row.
+_,html=admin.csrf("/users.php")
+row=next(r for r in re.findall(r"<tr>.*?</tr>",html,re.S) if viewer_email in r)
+uid=re.search(r'name="id" value="([0-9]+)"',row)[1]
+submit(admin,"/users.php","reset",id=uid)
+_,html=admin.csrf("/users.php")
+reset=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
+require("Accedi a StreamControl" in viewer.req("/index.php",200),"admin reset invalidates existing session")
+c,_=viewer.csrf()
+html=viewer.req("/index.php",200,form={"csrf":c,"action":"login","email":viewer_email,"password":new_password,"otp":vcodes[2]})
+require("Credenziali o secondo fattore non validi" in html,"old credentials blocked immediately")
+submit(viewer,"/enroll.php","unlock",code=reset)
+_,html=viewer.csrf("/enroll.php")
+new_secret=re.search(r'<pre class="secret" data-totp-secret>([A-Z2-7]{32})</pre>',html)[1]
+html=submit(viewer,"/enroll.php","complete",expected=200,password=PASSWORD,confirm=PASSWORD,otp=code(new_secret))
+new_codes=re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{8}){3}",html)
+require(len(new_codes)==10,"reset completes with new password and MFA")
+login(viewer,viewer_email,PASSWORD,new_codes[0])
+submit(admin,"/users.php","role",id=uid,role="operator")
+require("Accedi a StreamControl" in viewer.req("/index.php",200),"role change invalidates old session")
+login(viewer,viewer_email,PASSWORD,new_codes[1])
+require("Associa regia" in viewer.req("/index.php",200),"operator access to regia tools")
+viewer.req("/users.php",403)
+submit(admin,"/users.php","disable",id=uid)
+require("Accedi a StreamControl" in viewer.req("/index.php",200),"disabled account session revoked")
+print("PASS: user lifecycle and authorization")
+
+# Owner recovery is separate from the public invite flow and requires host access.
+owner=Client()
+owner_csrf,_=owner.csrf("/recover.php")
+proof=owner.req("/recover.php",200,form={"csrf":owner_csrf,"action":"download"}).strip()
+require(bool(re.fullmatch(r"[a-f0-9]{64}",proof)),"recovery proof is random token")
+html=submit(owner,"/recover.php","recover",expected=200,email=EMAIL)
+require("File di autorizzazione mancante" in html,"email alone cannot reset owner")
+proof_path=Path("webapp/private")/("sc-recover-"+proof+".key")
+proof_path.write_text(proof+"\n")
+try:
+    unrelated=Client()
+    html=submit(unrelated,"/recover.php","recover",expected=200,email=EMAIL)
+    require(proof_path.exists(),"another session cannot consume recovery file")
+    html=submit(owner,"/recover.php","recover",expected=200,email=EMAIL)
+    owner_reset=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
+    require(not proof_path.exists(),"owner recovery proof consumed")
+    require("Accedi a StreamControl" in admin.req("/index.php",200),"owner sessions invalidated")
+    submit(owner,"/enroll.php","unlock",code=owner_reset)
+    _,html=owner.csrf("/enroll.php")
+    secret=re.search(r'<pre class="secret" data-totp-secret>([A-Z2-7]{32})</pre>',html)[1]
+    html=submit(owner,"/enroll.php","complete",expected=200,password=PASSWORD,confirm=PASSWORD,otp=code(secret))
+    codes=re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{8}){3}",html)
+    login(owner,EMAIL,PASSWORD,codes[0])
+    owner.req("/users.php",200)
+    require(len(codes)==10,"recovered owner remains administrator")
+finally:
+    proof_path.unlink(missing_ok=True)
+
+# OBS control protocol: an old agent remains compatible; a remote-enabled
+# agent claims a command only once. The result is idempotent and agent-bound.
+def create_regia(label):
+    submit(owner,"/index.php","pair",label=label)
+    _,html=owner.csrf()
+    pairing=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
+    client=Client()
+    info=json.loads(client.req("/api.php?action=pair",201,body={"pairing_code":pairing,"hostname":label,"agent_version":"0.2.0"}))
+    return client,info
+
+obs_agent,obs_info=create_regia("OBS-TEST")
+other_agent,other_info=create_regia("OTHER-OBS")
+obs_url="/obs.php?agent="+obs_info["agent_id"]
+
+def obs_beat(client,info,state="ready",enabled=True,recording=False,safe=True,result=None):
+    snapshot={"state":state,"recording":recording,"safe_to_close":safe,"remote_enabled":enabled}
+    payload={"agent_id":info["agent_id"],"hostname":"OBS-TEST","agent_version":"0.2.0","obs":snapshot}
+    if result is not None: payload["obs_result"]=result
+    return json.loads(client.req("/api.php?action=heartbeat",200,body=payload,token=info["token"]))
+
+# Read-only users may inspect a regia but not post actions.
+submit(owner,"/users.php","unlock",current_password=PASSWORD,current_otp=codes[1])
+submit(owner,"/users.php","enable",id=uid)
+submit(owner,"/users.php","role",id=uid,role="viewer")
+login(viewer,viewer_email,PASSWORD,new_codes[2])
+require("Stato OBS" in viewer.req(obs_url,200),"viewer may view OBS status")
+submit(viewer,obs_url,"start_stream",expected=403)
+obs_beat(obs_agent,obs_info,enabled=False)
+html=submit(owner,obs_url,"start_stream",expected=200)
+require("Comando non disponibile" in html,"local consent required")
+obs_beat(obs_agent,obs_info,recording=True,safe=False)
+html=submit(owner,obs_url,"close",expected=200)
+require("Comando non disponibile" in html,"close blocked during recording")
+obs_beat(obs_agent,obs_info)
+submit(owner,obs_url,"start_stream")
+html=submit(owner,obs_url,"start_stream",expected=200)
+require("già presente un comando" in html,"only one outstanding command")
+require(obs_beat(other_agent,other_info)["obs_command"] is None,"command scoped to target agent")
+cmd=obs_beat(obs_agent,obs_info)["obs_command"]
+require(cmd["action"]=="start_stream","fixed OBS command delivered")
+require(obs_beat(obs_agent,obs_info)["obs_command"] is None,"command not redelivered")
+res={"id":cmd["id"],"outcome":"success","result_code":"verified"}
+obs_beat(other_agent,other_info,result=res)
+require("Inviato all" in owner.req(obs_url,200),"other agent cannot acknowledge command")
+ack=obs_beat(obs_agent,obs_info,state="streaming",safe=False,result=res)
+require(ack["obs_result_ack"]==cmd["id"],"command receipt acknowledged")
+require(obs_beat(obs_agent,obs_info,state="streaming",safe=False,result=res)["obs_result_ack"]==cmd["id"],"result retry accepted")
+require("Completato" in owner.req(obs_url,200),"verified result visible")
+# Disable local consent before dispatch: queued command must be canceled.
+submit(owner,obs_url,"stop_stream")
+require(obs_beat(obs_agent,obs_info,state="streaming",safe=False,enabled=False)["obs_command"] is None,"withdrawn consent cancels queued command")
+require("Annullato" in owner.req(obs_url,200),"cancellation visible")
+print("PASS: OBS telemetry, role check, local consent, close safety, target scope, one-time dispatch and idempotent result")

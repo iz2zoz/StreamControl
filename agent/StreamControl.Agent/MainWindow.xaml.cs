@@ -35,6 +35,7 @@ public partial class MainWindow : Window
         _loaded = true;
         HostText.Text = Environment.MachineName;
         LoadSettings();
+        InitializeObs();
         CreateTray();
         try { _credentials = CredentialStore.Load(); }
         catch (Exception)
@@ -53,7 +54,7 @@ public partial class MainWindow : Window
     }
     private void Window_Closed(object? sender, EventArgs e)
     {
-        _closed = true; _timer.Stop(); _stop.Cancel(); _api.Dispose();
+        _closed = true; _timer.Stop(); _obsTimer.Stop(); _stop.Cancel(); _api.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
         _trayMenu?.Dispose(); _trayIcon?.Dispose();
     }
@@ -95,9 +96,10 @@ public partial class MainWindow : Window
             remotelyPaired = true;
             var credentials = new Credentials(server,result.AgentId,result.Token,result.Label);
             CredentialStore.Save(credentials);
-            _credentials = credentials; _blocked = false; _failures = 0;
+            _credentials = credentials; _blocked = false; _failures = 0; _obsResult=null;
             ServerBox.Text = server; LabelText.Text = "Regia: " + result.Label;
             MarkOnline(result.ServerUtc,result.Interval);
+            _timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();
         }
         catch (Exception ex)
         {
@@ -114,10 +116,12 @@ public partial class MainWindow : Window
         _timer.Stop(); _busy = true; RefreshControls();
         try
         {
-            var result = await _api.HeartbeatAsync(_credentials,_stop.Token);
+            var result = await _api.HeartbeatAsync(_credentials,ObsForHeartbeat(),_obsResult,_stop.Token);
             if (_closed) return;
             _failures = 0; LabelText.Text = "Regia: " + result.Label;
+            await HandleObsResponseAsync(result);
             MarkOnline(result.ServerUtc,result.Interval);
+            if(_obsResult is not null && result.ObsProtocol==1 && !_closed){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(2);_timer.Start();}
         }
         catch (ApiException ex) when (ex.Status == HttpStatusCode.Unauthorized)
         {
@@ -138,7 +142,7 @@ public partial class MainWindow : Window
     private void MarkOnline(DateTimeOffset utc,int interval)
     {
         if (_closed) return;
-        int seconds = Math.Clamp(interval,15,300);
+        int seconds = Math.Clamp(interval,10,300);
         SyncedText.Text = "Ultimo heartbeat: " + DateTimeOffset.Now.ToString("dd/MM/yyyy HH:mm:ss");
         ServerTimeText.Text = "Ora server: " + utc.UtcDateTime.ToString("dd/MM/yyyy HH:mm:ss") + " UTC";
         IntervalText.Text = $"Intervallo: {seconds} s";
@@ -152,7 +156,7 @@ public partial class MainWindow : Window
                 "Scollega postazione",MessageBoxButton.YesNo,MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         try
         {
-            CredentialStore.Delete(); _timer.Stop(); _credentials = null; _blocked = false; _storeError = false; _failures = 0;
+            CredentialStore.Delete(); _timer.Stop(); _credentials = null; _obsResult=null; _blocked = false; _storeError = false; _failures = 0;
             LabelText.Text = "Regia: —"; SyncedText.Text = "Ultimo heartbeat: —"; ServerTimeText.Text = "Ora server: —"; IntervalText.Text = "Intervallo: —";
             SetStatus("Non associato","Generare un nuovo codice dalla dashboard.","#283849");
         }

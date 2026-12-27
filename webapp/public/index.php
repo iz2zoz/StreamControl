@@ -2,15 +2,14 @@
 declare(strict_types=1);
 require dirname(__DIR__) . '/private/bootstrap.php';
 require dirname(__DIR__) . '/private/view.php';
+require dirname(__DIR__) . '/private/accounts.php';
+require dirname(__DIR__).'/private/obs.php';
+requireAccountsSchema();ensureObsSchema();
 sessionInit($_SERVER['REQUEST_METHOD'] !== 'GET' || ($_GET['poll'] ?? '') !== '1');
 $error = '';
 $flash = (string)($_SESSION['flash'] ?? ''); unset($_SESSION['flash']);
 $pairCode = (string)($_SESSION['pair_code'] ?? ''); unset($_SESSION['pair_code']);
-$user = null;
-if (isset($_SESSION['uid'])) {
-    $user = q('SELECT id,email FROM sc_users WHERE id=? AND enabled=1', [$_SESSION['uid']])->fetch() ?: null;
-    if (!$user) { $_SESSION = []; session_regenerate_id(true); redirect(); }
-}
+$user = currentUser();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf(); $action = field('action');
     if ($action === 'login' && !$user) {
@@ -18,15 +17,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ipOk = rate('login-ip:' . ip(), 25); $accountOk = rate('login-account:' . substr($email,0,254), 10);
         if (!$ipOk || !$accountOk) { http_response_code(429); $error = 'Troppi tentativi. Attendere alcuni minuti.'; }
         else {
-            $candidate = strlen($email) <= 254 ? q('SELECT * FROM sc_users WHERE email=? AND enabled=1', [$email])->fetch() : false;
+            $candidate = strlen($email) <= 254 ? q('SELECT * FROM sc_users WHERE email=? AND enabled=1 AND reset_required=0', [$email])->fetch() : false;
             $passwordOk = strlen($password) <= 72 && !str_contains($password, "\0")
                 && password_verify($password, $candidate ? $candidate['password_hash'] : '$2y$12$4PqbkEQBEBNYIOufC89Vh.IHzGfZBN9PLBllOIKcxIQgS3OIwhI5q');
-            $success = false; $recovered = false;
+            $success = false; $recovered = false; $loginVersion = null;
             if ($candidate && $passwordOk) {
                 $db->beginTransaction();
                 try {
-                    $locked = q('SELECT * FROM sc_users WHERE id=? AND enabled=1 FOR UPDATE', [$candidate['id']])->fetch();
-                    if ($locked && hash_equals($candidate['password_hash'],$locked['password_hash'])) {
+                    $locked = q('SELECT * FROM sc_users WHERE id=? AND enabled=1 AND reset_required=0 FOR UPDATE', [$candidate['id']])->fetch();
+                    if ($locked && roleValid($locked['role']) && hash_equals($candidate['password_hash'],$locked['password_hash'])) {
+                        $loginVersion = (string)$locked['auth_version'];
                         $counter = totpMatch(unseal($locked['totp_secret'], $key), $otp, time(), (int)$locked['last_totp']);
                         if ($counter !== null) {
                             q('UPDATE sc_users SET last_totp=? WHERE id=?', [$counter,$locked['id']]); $success = true;
@@ -45,7 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if ($success) {
                 session_regenerate_id(true);
-                $_SESSION = ['uid'=>$candidate['id'], 'login'=>time(), 'seen'=>time(), 'csrf'=>randomToken()];
+                $_SESSION = ['uid'=>$candidate['id'], 'auth_version'=>$loginVersion, 'login'=>time(), 'seen'=>time(), 'csrf'=>randomToken()];
                 if ($recovered) $_SESSION['flash'] = 'Accesso con codice di recupero. Il codice non è più utilizzabile.';
                 redirect();
             }
@@ -59,12 +59,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         setcookie(session_name(), '', ['expires'=>time()-3600,'path'=>$params['path'],'secure'=>true,'httponly'=>true,'samesite'=>'Strict']);
         redirect();
     } elseif ($action === 'pair') {
+        if (!canManageRegies($user)) { http_response_code(403); exit('Operazione non autorizzata.'); }
         $label = trim(field('label'));
         if ($label === '' || strlen($label) > 100 || !preg_match('//u',$label)) $error = 'Nome regia non valido (massimo 100 byte).';
         else {
             $code = randomToken();
             $db->beginTransaction();
             try {
+                $actor=lockActor($user);
+                if(!canManageRegies($actor)) throw new DomainException('Operazione non autorizzata.');
                 q('INSERT INTO sc_pairings(label,code_hash,created_by,expires_at) VALUES(?,?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 10 MINUTE))', [$label,tokenHash($code),$user['id']]);
                 audit('user:' . $user['id'], 'pair.created', (string)$db->lastInsertId());
                 $db->commit();
@@ -72,8 +75,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['pair_code'] = $code; redirect();
         }
     } elseif ($action === 'revoke' || $action === 'cancel') {
+        if (!canManageRegies($user)) { http_response_code(403); exit('Operazione non autorizzata.'); }
         $id = field('id'); $db->beginTransaction();
         try {
+            $actor=lockActor($user);
+            if(!canManageRegies($actor)) throw new DomainException('Operazione non autorizzata.');
             if ($action === 'revoke' && preg_match('/^[0-9a-f]{32}$/D',$id)) {
                 if (q('UPDATE sc_agents SET revoked_at=UTC_TIMESTAMP() WHERE id=? AND revoked_at IS NULL', [$id])->rowCount())
                     audit('user:' . $user['id'], 'agent.revoked', $id);
@@ -97,9 +103,11 @@ if (!$user) {
     <label>Codice di autenticazione<input name="otp" type="text" maxlength="40" required autocomplete="one-time-code" spellcheck="false"></label>
     <button>Accedi</button></form>
     <?php if (!empty($cfg['setup_enabled'])): ?><p class="muted"><a href="setup.php">Configurazione iniziale</a></p><?php endif; ?>
+    <p class="muted"><a href="enroll.php">Hai un codice di invito o di reset?</a> · <a href="recover.php">Recupero amministratore</a></p>
     </div><?php pageEnd(); exit;
 }
 $view = ($_GET['view'] ?? '') === 'audit' ? 'audit' : 'dashboard';
+if ($view==='audit' && !isAdmin($user)) { http_response_code(403); exit('Registro riservato agli amministratori.'); }
 pageStart($view === 'audit' ? 'Registro' : 'Regie', true);
 if ($view === 'audit'): ?>
 <div class="heading"><div><p class="eyebrow">Sicurezza</p><h1>Registro attività</h1><p>Ultime 100 operazioni amministrative e di associazione.</p></div><a class="button secondary" href="index.php">Torna alle regie</a></div>
@@ -107,8 +115,8 @@ if ($view === 'audit'): ?>
 <?php foreach(q('SELECT * FROM sc_audit ORDER BY id DESC LIMIT 100')->fetchAll() as $item): ?><tr><td><?= e(localDate($item['created_at'])) ?></td><td><?= e($item['actor']) ?></td><td><?= e($item['action']) ?></td><td class="mono"><?= e($item['subject']) ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
 <?php else:
-$agents = q('SELECT id,label,hostname,agent_version,last_seen,revoked_at FROM sc_agents ORDER BY revoked_at IS NOT NULL,label,id')->fetchAll();
-$pairings = q('SELECT id,label,expires_at FROM sc_pairings WHERE expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL AND canceled_at IS NULL ORDER BY id DESC LIMIT 100')->fetchAll();
+$agents = q('SELECT a.id,a.label,a.hostname,a.agent_version,a.last_seen,a.revoked_at,s.state AS obs_state,s.updated_at AS obs_updated_at FROM sc_agents a LEFT JOIN sc_obs_status s ON s.agent_id=a.id ORDER BY a.revoked_at IS NOT NULL,a.label,a.id')->fetchAll();
+$pairings = canManageRegies($user) ? q('SELECT id,label,expires_at FROM sc_pairings WHERE expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL AND canceled_at IS NULL ORDER BY id DESC LIMIT 100')->fetchAll() : [];
 $labels = ['online'=>'Online','stale'=>'Ritardo','offline'=>'Offline','waiting'=>'Attesa','revoked'=>'Revocata'];
 $counts = array_fill_keys(array_keys($labels), 0);
 foreach($agents as &$agent) { $agent['status'] = statusOf($agent['last_seen'],$agent['revoked_at'],time()); $counts[$agent['status']]++; } unset($agent);
@@ -127,13 +135,13 @@ foreach($agents as &$agent) { $agent['status'] = statusOf($agent['last_seen'],$a
 <div class="layout"><section class="panel">
 <div class="section-head"><h2>Postazioni</h2><span class="muted"><?= count($agents) ?> registrate</span></div>
 <?php if (!$agents): ?><div class="empty"><div class="empty-icon">▣</div><h3>Nessuna regia associata</h3><p>Genera un codice e inseriscilo nell’agent installato sul PC di streaming.</p></div>
-<?php else: ?><div class="table-wrap"><table><thead><tr><th>Regia</th><th>Stato agent</th><th>Ultimo contatto</th><th>Versione</th><th></th></tr></thead><tbody>
+<?php else: ?><div class="table-wrap"><table><thead><tr><th>Regia</th><th>Stato agent</th><th>OBS / streaming</th><th>Ultimo contatto</th><th>Versione</th><th></th></tr></thead><tbody>
 <?php foreach($agents as $a): ?><tr><td><strong><?= e($a['label']) ?></strong><small><?= e($a['hostname']) ?></small></td>
-<td><span class="badge <?= e($a['status']) ?>"><?= e($labels[$a['status']]) ?></span></td><td><?= e(localDate($a['last_seen'])) ?></td><td><?= e($a['agent_version']) ?></td>
-<td><?php if (!$a['revoked_at']): ?><form method="post" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="<?= e($a['id']) ?>"><button class="danger" type="submit">Revoca</button></form><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
+<td><span class="badge <?= e($a['status']) ?>"><?= e($labels[$a['status']]) ?></span></td><td><a href="obs.php?agent=<?= e($a['id']) ?>"><?= !$a['revoked_at']&&$a['obs_updated_at']&&strtotime($a['obs_updated_at'].' UTC')>=time()-35?e(OBS_STATES[$a['obs_state']]??'Sconosciuto'):'Non verificato' ?></a></td><td><?= e(localDate($a['last_seen'])) ?></td><td><?= e($a['agent_version']) ?></td>
+<td><?php if (!$a['revoked_at'] && canManageRegies($user)): ?><form method="post" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="<?= e($a['id']) ?>"><button class="danger" type="submit">Revoca</button></form><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
 </tbody></table></div><?php endif; ?>
-<p class="hint">Online: contatto negli ultimi 75 s · Ritardo: 76–180 s · Offline: oltre 180 s. Non indica lo stato di OBS o della diretta.</p></section>
-<aside class="panel"><h2>Associa regia</h2><p>Prepara un codice per una nuova postazione Windows.</p><form method="post"><?= csrfField() ?><input type="hidden" name="action" value="pair"><label>Nome postazione<input name="label" placeholder="Regia principale" maxlength="100" required></label><button>Genera codice</button></form>
+<p class="hint">Online: contatto negli ultimi 75 s · Ritardo: 76–180 s · Offline: oltre 180 s. Lo stato OBS è separato dallo stato dell’agent; non certifica la diretta su YouTube.</p></section>
+<?php if (canManageRegies($user)): ?><aside class="panel"><h2>Associa regia</h2><p>Prepara un codice per una nuova postazione Windows.</p><form method="post"><?= csrfField() ?><input type="hidden" name="action" value="pair"><label>Nome postazione<input name="label" placeholder="Regia principale" maxlength="100" required></label><button>Genera codice</button></form>
 <?php if ($pairings): ?><div class="section-head pending"><h3>Codici in attesa</h3></div><?php foreach($pairings as $p): ?><div class="pending-row"><div><strong><?= e($p['label']) ?></strong><small>Scade <?= e(localDate($p['expires_at'])) ?></small></div><form method="post"><?= csrfField() ?><input type="hidden" name="action" value="cancel"><input type="hidden" name="id" value="<?= e($p['id']) ?>"><button class="ghost">Annulla</button></form></div><?php endforeach; ?><?php endif; ?>
-</aside></div>
+</aside><?php else: ?><aside class="panel"><h2>Accesso in consultazione</h2><p>Puoi consultare lo stato delle regie. Le operazioni di configurazione sono riservate agli operatori e agli amministratori.</p></aside><?php endif; ?></div>
 <?php endif; pageEnd(); ?>

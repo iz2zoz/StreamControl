@@ -1,14 +1,14 @@
-# Agent Windows 0.1.1
+# Agent Windows 0.2.0
 
 ## Esecuzione / associazione
 Target Windows 10/11 x64 compatibile con .NET 10. Questa alpha è una normale
 applicazione WPF per l'utente interattivo, non un servizio Windows.
 Non è necessario aprire porte nel firewall: si collega via HTTPS in uscita.
-Nessuna comunicazione con OBS in questo rilascio.
+Controllo OBS locale e remoto opzionale, vedi GESTIONE_OBS.md.
 
 1. Compila il progetto o scarica l'artefatto compilato da GitHub Actions.
 2. Avvia `StreamControl.Agent.exe` dalla cartella portabile oppure l'installer
-   `StreamControl-Agent-0.1.1-win-x64-setup.exe` se la build è riuscita.
+   `StreamControl-Agent-0.2.0-win-x64-setup.exe` se la build è riuscita.
 3. Nella webapp, generare un codice di associazione (validità 10 minuti).
 4. Nell'agent, inserire l'URL HTTPS (directory pubblica, non index.php),
    incollare il codice monouso e premere **Associa postazione**.
@@ -29,8 +29,8 @@ codice se desiderato. La revoca blocca ulteriori heartbeat. Se la risposta
 di pairing si perde prima del salvataggio, può essere creata una postazione
 orfana: revocarla dalla dashboard e ripetere l'associazione.
 
-## Aggiornamento dalla 0.1.0
-Vedi [AGGIORNAMENTO_0.1.1.md](AGGIORNAMENTO_0.1.1.md). Prima di aggiornare
+## Aggiornamento dalla 0.1.0/0.1.1/0.1.2
+Vedi [AGGIORNAMENTO_0.2.0.md](AGGIORNAMENTO_0.2.0.md). Prima di aggiornare
 chiudi completamente l'agent, anche dalla tray. Il file credenziali è invariato.
 
 ## Compilazione locale (PC Windows)

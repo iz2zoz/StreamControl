@@ -12,16 +12,25 @@ Misure implementate nel sorgente, da verificare su Aruba:
 - Pairing e revoca transazionali, token 256 bit hash SHA-256 in database.
 - Query parametrizzate, HTML escaping, payload API validati, registro
   senza credenziali; nessuna chiave di default, nessun accesso anonimo ai dati.
-- DPAPI CurrentUser sul PC; nessun ascolto inbound, niente comandi remoti.
+- Ruoli con autorizzazione server-side; inviti e reset con token casuali da
+  256 bit conservati come hash e consumati in transazione; conferma MFA
+  per le operazioni sensibili e invalidazione delle sessioni via auth_version.
+- DPAPI CurrentUser sul PC; nessun ascolto inbound nell'agent. WebSocket OBS solo verso localhost,
+  password separata protetta da DPAPI. Quattro comandi remoti enumerati con
+  consenso locale, controlli per ruolo e stato, nessun comando arbitrario.
+  La consegna è al massimo una volta; risultato incerto se manca conferma.
 
 Limiti e decisioni da convalidare:
-- Alpha a **singolo amministratore / singola organizzazione**, più postazioni.
-  Non creare account multipli direttamente con query SQL.
+- Alpha a singola organizzazione, più account e postazioni. Non ci sono
+  permessi per singola regia; non creare account con query SQL.
 - TOTP non è resistente al phishing in tempo reale; passkey/WebAuthn,
-  gestione identità e recupero amministrativo controllato sono futuri.
+  e federazione identità sono futuri.
 - QR TOTP generato nel browser da asset JavaScript locale, oppure inserimento manuale; il seed non viene inviato a terzi.
 - Wizard DB protetto da prova di scrittura FTP monouso e CSRF; config privato scritto in modo atomico, setup bloccato dopo il primo amministratore.
-- Per un amministratore bloccato non esiste ancora flusso di reset/reset MFA.
+- Il recupero amministrativo è possibile tramite altro amministratore o
+  prova di controllo hosting; la sicurezza di FTPS/SFTP è essenziale.
+  Non c'è invio di email automatico o recupero pubblico basato sulla sola email.
+  Vedi GESTIONE_UTENTI.md.
 - I limiti dei tentativi sono finestre fisse, non protezione DDoS;
   protezione perimetrale e monitoraggio dipendono da Aruba. Il registro e
   i pairing scaduti vanno curati con politica di retention prima della produzione.

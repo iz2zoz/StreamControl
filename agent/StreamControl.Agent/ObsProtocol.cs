@@ -1,0 +1,78 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace StreamControl.Agent;
+// obs-websocket 5.x JSON protocol; only localhost, authentication required.
+internal sealed class ObsProtocol : IDisposable
+{
+    private readonly ClientWebSocket _socket=new();
+    private const int MaxMessage=1024*1024;
+    internal static string Authentication(string password,string salt,string challenge)
+    {
+        string secret=Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(password+salt)));
+        return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret+challenge)));
+    }
+    internal static async Task<ObsProtocol> ConnectAsync(int port,string password,CancellationToken ct)
+    {
+        var client=new ObsProtocol();
+        try {
+            client._socket.Options.AddSubProtocol("obswebsocket.json");
+            client._socket.Options.Proxy=new System.Net.WebProxy();
+            await client._socket.ConnectAsync(new Uri($"ws://127.0.0.1:{port}"),ct);
+            var hello=await client.ReceiveAsync(ct);
+            if(hello.GetProperty("op").GetInt32()!=0)throw new InvalidDataException("Hello OBS non valido.");
+            var d=hello.GetProperty("d");
+            if(d.GetProperty("rpcVersion").GetInt32()<1||!d.TryGetProperty("authentication",out var auth))
+                throw new InvalidDataException("WebSocket OBS deve richiedere autenticazione.");
+            string salt=auth.GetProperty("salt").GetString()??throw new InvalidDataException();
+            string challenge=auth.GetProperty("challenge").GetString()??throw new InvalidDataException();
+            await client.SendAsync(new {op=1,d=new {rpcVersion=1,authentication=Authentication(password,salt,challenge),eventSubscriptions=0}},ct);
+            var identified=await client.ReceiveAsync(ct);
+            if(identified.GetProperty("op").GetInt32()!=2||identified.GetProperty("d").GetProperty("negotiatedRpcVersion").GetInt32()!=1)
+                throw new InvalidDataException("Identificazione OBS non riuscita.");
+            return client;
+        } catch {client.Dispose();throw;}
+    }
+    private async Task SendAsync(object value,CancellationToken ct)
+    {
+        byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(value);
+        await _socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,ct);
+    }
+    private async Task<JsonElement> ReceiveAsync(CancellationToken ct)
+    {
+        using var buffer=new MemoryStream();
+        byte[] chunk=new byte[8192];
+        while(true){
+            var part=await _socket.ReceiveAsync(new ArraySegment<byte>(chunk),ct);
+            if(part.MessageType!=WebSocketMessageType.Text||buffer.Length+part.Count>MaxMessage)
+                throw new InvalidDataException("Messaggio OBS non valido.");
+            buffer.Write(chunk,0,part.Count);
+            if(part.EndOfMessage)break;
+        }
+        using var doc=JsonDocument.Parse(buffer.ToArray());return doc.RootElement.Clone();
+    }
+    internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct)
+    {
+        // Only requests used by this agent; no arbitrary commands or request data.
+        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream"))
+            throw new ArgumentException("Richiesta OBS non consentita.");
+        string id=Guid.NewGuid().ToString("N");
+        await SendAsync(new {op=6,d=new {requestType=type,requestId=id}},ct);
+        while(true){
+            var response=await ReceiveAsync(ct);
+            int op=response.GetProperty("op").GetInt32();
+            if(op==5)continue;
+            if(op!=7)throw new InvalidDataException("Risposta OBS non valida.");
+            var d=response.GetProperty("d");
+            if(d.GetProperty("requestId").GetString()!=id||d.GetProperty("requestType").GetString()!=type)
+                throw new InvalidDataException("Risposta OBS non corrispondente.");
+            if(!d.GetProperty("requestStatus").GetProperty("result").GetBoolean())
+                throw new ObsRequestException();
+            return d.TryGetProperty("responseData",out var data)?data:default;
+        }
+    }
+    public void Dispose()=>_socket.Dispose();
+}
+internal sealed class ObsRequestException : Exception {}

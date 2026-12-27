@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/private/bootstrap.php';
 require dirname(__DIR__) . '/private/view.php';
 require dirname(__DIR__) . '/private/config_writer.php';
+require dirname(__DIR__) . '/private/accounts.php';
 sessionInit();
 if (empty($cfg['setup_enabled'])) { http_response_code(404); exit('Installazione disabilitata.'); }
 $lock = 'sc_setup_' . substr(hash('sha256', $cfg['db_name']), 0, 40);
@@ -26,6 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (hasUser()) { http_response_code(409); exit('Installazione già completata.'); }
                 $sql = file_get_contents(dirname(__DIR__) . '/private/schema.sql');
                 foreach (explode(';', $sql) as $statement) { if (trim($statement) !== '') $db->exec($statement); }
+                ensureAccountsSchema();
                 session_regenerate_id(true);
                 unset($_SESSION['wizard_setup_key'],$_SESSION['wizard_setup_until']);
                 $_SESSION['setup'] = ['expires' => time()+900, 'secret' => b32encode(random_bytes(20))];
@@ -45,10 +47,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!(int)q('SELECT GET_LOCK(?,5)', [$lock])->fetchColumn()) { http_response_code(503); exit('Installazione occupata; riprovare.'); }
             try {
                 if (hasUser()) { http_response_code(409); exit('Installazione già completata.'); }
+                ensureAccountsSchema();
                 $db->beginTransaction();
                 try {
-                    q('INSERT INTO sc_users(email,password_hash,totp_secret,last_totp,created_at) VALUES(?,?,?,?,UTC_TIMESTAMP())',
-                      [$email, makePassword($pass), seal($secret, $key), $matched]);
+                    q('INSERT INTO sc_users(email,password_hash,totp_secret,last_totp,role,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',
+                      [$email, makePassword($pass), seal($secret, $key), $matched, 'admin']);
                     $uid = $db->lastInsertId();
                     for ($i=0; $i<10; $i++) {
                         $code = randomToken(16); $recovery[] = implode('-', str_split($code,8));

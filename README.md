@@ -1,39 +1,45 @@
-# StreamControl — 0.1.1 alpha
+# StreamControl — 0.2.0 alpha
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e non usa ancora le API YouTube.
 
-## Cosa c'è nella versione 0.1.1
+## Cosa c'è nella versione 0.2.0
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
   obbligatoriamente con password più TOTP oppure codice di recupero monouso.
+- Account multipli con tre ruoli, inviti e reset monouso, cambio password,
+  sostituzione MFA, recupero amministratore via prova di controllo hosting.
 - Dashboard delle macchine: online, in ritardo, offline, revocata; host, versione,
   ultimo heartbeat; aggiornamento automatico e registro delle attività.
 - Associazione con codice casuale di 256 bit, valido 10 minuti; annullamento e revoca.
+- Integrazione OBS WebSocket 5.x: stato, apertura/chiusura ordinaria,
+  start/stop streaming e controllo dalla dashboard con consenso locale.
 - Agent WPF Windows 64 bit: HTTPS outbound, credenziali protette con DPAPI CurrentUser,
   heartbeat ogni 30 secondi e retry progressivo se manca la rete.
 - Icona Windows, tray, opzioni per avvio automatico al login e background.
 - Ricette di compilazione .NET 10 e installer Inno Setup; GitHub Actions per
   test, pacchetto webapp, build Windows portabile e installer.
 
-**Non ancora presente:** OBS WebSocket, avvio/chiusura OBS, scheduling, palinsesto
-locale SQLite, YouTube OAuth, miniature, ruoli e multi-organizzazione, passkey,
-account multipli, cambio/reset MFA da interfaccia, servizio Windows a utente disconnesso,
+**Non ancora presente:** scheduling, palinsesto
+locale SQLite, YouTube OAuth, miniature, multi-organizzazione e permessi per singola regia, passkey,
+invio email automatico, servizio Windows a utente disconnesso,
 internazionalizzazione completa. Queste funzionalità appartengono alle milestone
-successive; la 0.1 non trasmetterà né modificherà dirette.
+successive; la 0.2 può avviare e fermare l'encoder OBS ma non gestisce gli eventi YouTube.
 
 ## Aggiornamento
 
-[Guida per aggiornare da 0.1.0 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.1.1.md).
+[Guida per aggiornare da 0.1.0/0.1.1/0.1.2 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.2.0.md).
+[Guida al controllo OBS](docs/GESTIONE_OBS.md).
+[Guida alla gestione utenti](docs/GESTIONE_UTENTI.md).
 
 ## Avvio rapido
 
 1. Leggere [installazione Aruba](docs/INSTALLAZIONE_ARUBA.md).
 2. Leggere [installazione Windows e build](docs/AGENT_WINDOWS.md).
 3. Eseguire il [piano di collaudo](docs/COLLAUDO.md).
-4. Solo dopo un collaudo OK, passare al controllo OBS su una regia di prova.
+4. Eseguire il collaudo OBS su una regia di prova, con destinazione streaming privata/non in elenco.
 
 ## Struttura
 

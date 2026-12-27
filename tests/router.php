@@ -5,7 +5,7 @@ if (getenv('SC_TEST_MODE') !== '1' || ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0
 }
 if (($_SERVER['HTTP_X_SC_TEST_TLS'] ?? '') === 'yes') $_SERVER['HTTPS']='on';
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-$allowed = ['/index.php','/setup.php','/api.php','/install.php'];
+$allowed = ['/index.php','/setup.php','/api.php','/install.php','/users.php','/account.php','/enroll.php','/recover.php','/obs.php'];
 if (in_array($path, $allowed, true)) {
     require __DIR__ . '/../webapp/public' . $path;
     return true;

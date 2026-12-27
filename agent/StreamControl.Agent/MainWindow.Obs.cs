@@ -1,0 +1,150 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+
+namespace StreamControl.Agent;
+public partial class MainWindow
+{
+    private ObsSettings _obsSettings=ObsSettings.Default;
+    private ObsSnapshot _obsSnapshot=new("unconfigured");
+    private readonly DispatcherTimer _obsTimer=new(){Interval=TimeSpan.FromSeconds(5)};
+    private Task? _obsProbeTask;
+    private bool _obsBusy;
+    private long _obsObserved;
+    private ObsCommandResult? _obsResult;
+    private readonly HashSet<string> _seenObsCommands=new();
+    private readonly Queue<string> _seenObsOrder=new();
+    private void InitializeObs()
+    {
+        try{_obsSettings=ObsSettingsStore.Load();}
+        catch{ObsSettingsText.Text="Configurazione OBS non leggibile. Salvala nuovamente.";}
+        ObsPathBox.Text=_obsSettings.Executable;
+        ObsPortBox.Text=_obsSettings.Port.ToString();
+        ObsPasswordBox.Password=_obsSettings.Password;
+        ObsRemoteBox.IsChecked=_obsSettings.RemoteEnabled;
+        ObsExpander.IsExpanded=!_obsSettings.IsConfigured;
+        _obsTimer.Tick+=(_,_)=>ScheduleObsProbe();
+        _obsTimer.Start();ScheduleObsProbe();
+    }
+    private void ScheduleObsProbe()
+    {
+        if(_closed||_obsBusy||_obsProbeTask is {IsCompleted:false})return;
+        _obsProbeTask=ObserveObsAsync();
+    }
+    private async Task ObserveObsAsync()
+    {
+        var settings=_obsSettings;
+        var snapshot=await ObsController.ProbeAsync(settings,_stop.Token);
+        if(_closed||!ReferenceEquals(settings,_obsSettings))return;
+        _obsSnapshot=snapshot;_obsObserved=Stopwatch.GetTimestamp();RefreshObs();
+    }
+    private ObsSnapshot ObsForHeartbeat()
+    {
+        if(_obsBusy)return new("busy",RemoteEnabled:_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled);
+        if(_obsObserved==0||Stopwatch.GetElapsedTime(_obsObserved)>TimeSpan.FromSeconds(15))
+            return new("blocked",RemoteEnabled:_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled);
+        return _obsSnapshot with {RemoteEnabled=_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled};
+    }
+    private void RefreshObs()
+    {
+        if(_closed)return;
+        var s=_obsSnapshot;
+        ObsStateText.Text=_obsBusy?"Operazione in corso":s.State switch{
+            "unconfigured"=>"Non configurato","closed"=>"Chiuso","ready"=>"Pronto","streaming"=>"In streaming",
+            "reconnecting"=>"Riconnessione","unreachable"=>"WebSocket non raggiungibile","blocked"=>"Controllo non disponibile",_=>"Stato sconosciuto"
+        };
+        string rec=s.State is "ready" or "streaming" or "reconnecting"?(s.Recording?"Registrazione attiva":"Registrazione non attiva"):"Registrazione non verificabile";
+        ObsDetailText.Text=rec+" · Controllo remoto: "+(_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled?"abilitato":"disabilitato")+
+            (s.State=="ready"&&!s.SafeToClose?" · Chiusura bloccata (output o stato non verificato)":"");
+        ObsOpenButton.IsEnabled=!_obsBusy&&s.State=="closed";
+        ObsCloseButton.IsEnabled=!_obsBusy&&s.State=="ready"&&s.SafeToClose;
+        ObsStartButton.IsEnabled=!_obsBusy&&s.State=="ready";
+        ObsStopButton.IsEnabled=!_obsBusy&&(s.State is "streaming" or "reconnecting");
+        ObsSaveButton.IsEnabled=ObsBrowseButton.IsEnabled=!_obsBusy;
+    }
+    private void BrowseObs_Click(object sender,RoutedEventArgs e)
+    {
+        var dialog=new Microsoft.Win32.OpenFileDialog{Filter="OBS Studio (obs64.exe)|obs64.exe",CheckFileExists=true};
+        if(dialog.ShowDialog(this)==true)ObsPathBox.Text=dialog.FileName;
+    }
+    private void SaveObs_Click(object sender,RoutedEventArgs e)
+    {
+        if(_obsBusy)return;
+        try{
+            if(!int.TryParse(ObsPortBox.Text,out int port))throw new ArgumentException();
+            var next=new ObsSettings(ObsPathBox.Text.Trim().Trim('"'),port,ObsPasswordBox.Password,ObsRemoteBox.IsChecked==true);
+            if(!next.IsConfigured){
+                if(_obsSettings.RemoteEnabled&&ObsRemoteBox.IsChecked!=true){DisableRemoteObs();return;}
+                ObsSettingsText.Text="Indica un obs64.exe esistente, una porta valida e la password WebSocket.";return;
+            }
+            if(next.RemoteEnabled&&!_obsSettings.RemoteEnabled&&MessageBox.Show(this,
+                "Consentire agli amministratori e operatori della dashboard di aprire/chiudere OBS e avviare/terminare lo streaming su questo PC?",
+                "Controllo remoto OBS",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsRemoteBox.IsChecked=false;return;}
+            ObsSettingsStore.Save(next);_obsSettings=next;
+            _obsSnapshot=new("blocked",RemoteEnabled:next.RemoteEnabled);_obsObserved=0;
+            ObsSettingsText.Text="Configurazione salvata. Verifica lo stato OBS.";RefreshObs();
+            ScheduleObsProbe();
+            if(!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
+        }catch{ObsSettingsText.Text="Configurazione non salvata. Controlla il percorso, la porta e i permessi.";}
+    }
+    private void DisableRemoteObs_Click(object sender,RoutedEventArgs e)
+    {
+        try{DisableRemoteObs();}catch{ObsSettingsText.Text="Impossibile salvare la disattivazione. Controlla i permessi.";}
+    }
+    private void DisableRemoteObs()
+    {
+        var next=_obsSettings with {RemoteEnabled=false};
+        // Disable in memory first, even if an on-disk write fails.
+        _obsSettings=next;ObsRemoteBox.IsChecked=false;
+        _obsSnapshot=_obsSnapshot with {RemoteEnabled=false};RefreshObs();
+        ObsSettingsStore.Save(next);
+        ObsSettingsText.Text="Controllo remoto disattivato. Un comando già in esecuzione non viene interrotto.";
+        if(!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
+    }
+    private async void ObsCommand_Click(object sender,RoutedEventArgs e)
+    {
+        if(_obsBusy||sender is not Button button||button.Tag is not string action||!ObsController.KnownAction(action))return;
+        if(action!="open"&&MessageBox.Show(this,button.Content+" su questa postazione?","Conferma comando OBS",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
+        await RunObsAsync(action,"Locale");
+        if(!_closed&&!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
+    }
+    private async Task<ObsOutcome> RunObsAsync(string action,string origin)
+    {
+        if(_obsBusy||_closed)return new("rejected","not_allowed");
+        _obsBusy=true;RefreshObs();ObsActionText.Text=origin+": comando in corso…";
+        try{
+            if(_obsProbeTask is {IsCompleted:false})await _obsProbeTask;
+            if(_closed)return new("rejected","not_allowed");
+            if(origin=="Dashboard"&&!_obsSettings.RemoteEnabled)return new("rejected","disabled");
+            var outcome=await ObsController.ExecuteAsync(_obsSettings,action,_stop.Token);
+            if(!_closed){
+                ObsActionText.Text=origin+": "+(outcome.Outcome switch {
+                    "success"=>"stato richiesto verificato.",
+                    "uncertain"=>"esito non confermato. Verifica OBS, nessun reinvio.",
+                    _=>"comando rifiutato. Verifica stato e configurazione."
+                });
+                await ObserveObsAsync();
+            }
+            return outcome;
+        }catch{return new("uncertain","error");}
+        finally{_obsBusy=false;RefreshObs();}
+    }
+    private async Task HandleObsResponseAsync(HeartbeatResponse reply)
+    {
+        if(reply.ObsProtocol!=1){
+            if(_obsSettings.RemoteEnabled&&!_closed)ObsSettingsText.Text="La webapp non supporta il protocollo OBS 0.2.0. Solo il controllo locale è disponibile.";
+            return;
+        }
+        if(_obsResult is not null&&reply.ResultAck==_obsResult.Id)_obsResult=null;
+        if(reply.Command is not { } command||!AgentApi.IsHex(command.Id,32)||_obsResult is not null)return;
+        if(!_seenObsCommands.Add(command.Id))return;
+        _seenObsOrder.Enqueue(command.Id);
+        if(_seenObsOrder.Count>256)_seenObsCommands.Remove(_seenObsOrder.Dequeue());
+        ObsOutcome result;
+        if(!_obsSettings.RemoteEnabled||!_obsSettings.IsConfigured)result=new("rejected","disabled");
+        else if(!ObsController.KnownAction(command.Action)||_obsBusy)result=new("rejected","not_allowed");
+        else result=await RunObsAsync(command.Action,"Dashboard");
+        _obsResult=new(command.Id,result.Outcome,result.Code);
+    }
+}

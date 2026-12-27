@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        setup_mode: [wizard, legacy]
+        setup_mode: [wizard, legacy, migration]
     services:
       mysql:
         image: mysql:8.4
@@ -32,6 +32,7 @@ jobs:
           sudo apt-get install -y php-cli php-mysql
           find webapp tests -name '*.php' -print0 | xargs -0 -n1 php -l
           php tests/security_test.php
+          php tests/obs_test.php
       - name: Test local QR generator
         run: node tests/qr_test.js
       - name: Run integration tests
@@ -53,6 +54,10 @@ jobs:
           """ % (os.environ["SC_APP_KEY"],os.environ["SC_TEST_SETUP_KEY"])
           Path("webapp/private/config.php").write_text(config)
           PY
+          if [ "$SC_TEST_SETUP_MODE" = "migration" ]; then
+            php tests/migration_test.php
+            exit 0
+          fi
           SC_TEST_MODE=1 php -S 127.0.0.1:8089 -t webapp/public tests/router.php > /tmp/sc-php.log 2>&1 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
@@ -60,12 +65,12 @@ jobs:
           python3 tests/integration.py
       - name: Package webapp (tracked source files only)
         if: matrix.setup_mode == 'wizard'
-        run: git archive --format=zip -o StreamControl-webapp-0.1.1.zip HEAD webapp docs LICENSE README.md
+        run: git archive --format=zip -o StreamControl-webapp-0.2.0.zip HEAD webapp docs LICENSE README.md
       - uses: actions/upload-artifact@v4
         if: matrix.setup_mode == 'wizard'
         with:
-          name: StreamControl-webapp-0.1.1
-          path: StreamControl-webapp-0.1.1.zip
+          name: StreamControl-webapp-0.2.0
+          path: StreamControl-webapp-0.2.0.zip
           retention-days: 7
   windows:
     runs-on: windows-latest
@@ -74,6 +79,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Test OBS WebSocket protocol on loopback
+        run: dotnet run --project tests/ObsProtocol.Tests/ObsProtocol.Tests.csproj -c Release
       - name: Publish self-contained Windows x64
         run: dotnet publish agent/StreamControl.Agent/StreamControl.Agent.csproj -c Release -r win-x64 --self-contained true -o dist/agent
       - name: Install Inno Setup if absent
@@ -85,11 +92,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: StreamControl-agent-portable-win-x64
+          name: StreamControl-agent-portable-0.2.0-win-x64
           path: dist/agent
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: StreamControl-agent-installer-win-x64
+          name: StreamControl-agent-installer-0.2.0-win-x64
           path: dist/installer/*.exe
           retention-days: 7

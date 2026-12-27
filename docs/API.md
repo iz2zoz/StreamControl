@@ -1,4 +1,4 @@
-# Protocollo REST 0.1 (bozza)
+# Protocollo REST 0.2 (bozza)
 
 Base URL HTTPS configurato dall'amministratore. Endpoint
 `/api.php?action=pair` e `/api.php?action=heartbeat`, metodo POST,
@@ -38,4 +38,17 @@ Errori: 400 richiesta invalida, 401 credenziale/codice non valido o revocato,
 403 HTTPS richiesto, 404 azione inesistente, 405 metodo, 413 corpo eccessivo,
 415 formato, 429 limite tentativi, 500 errore interno, 503 non configurato.
 L'agent non ripete heartbeat su 401; errori temporanei hanno retry 60–300 s.
-Una futura API di comandi e palinsesto sarà versionata separatamente.
+## Estensione heartbeat OBS (opzionale, 0.2.0)
+L'agent può includere `obs` con `state` (unconfigured, closed, ready,
+streaming, reconnecting, unreachable, blocked, busy), `recording`,
+`safe_to_close`, `remote_enabled` (booleani). Nessuna credenziale OBS.
+Con flag remoto vero l'intervallo restituito è 10 s. Risposta con
+`obs_protocol: 1` e `obs_command: null` oppure
+`{"id":"<32 hex>","action":"start_stream"}`. Azioni consentite:
+open, close, start_stream, stop_stream. Consegna al massimo una volta,
+scadenza 60 s prima della consegna. Il server ricontrolla ruolo,
+versione credenziale, opt-in e snapshot; il client ricontrolla OBS localmente.
+Nell'heartbeat successivo `obs_result`: id, outcome (success, rejected,
+uncertain), result_code (enum). Il server conferma con `obs_result_ack`.
+Il risultato può essere ritrasmesso, l'azione no. Un agent pre-0.2 può
+continuare a inviare il payload heartbeat originale. Nessun palinsesto.
