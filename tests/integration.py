@@ -10,7 +10,7 @@ EMAIL = "test@streamcontrol.invalid"
 PASSWORD = "Test suite password 0.1!"
 
 def code(secret, counter=None):
-    if counter is None: counter = int(time()) // 30
+    if counter is None: counter = int(time.time()) // 30
     digest = hmac.new(base64.b32decode(secret), struct.pack(">Q", counter), hashlib.sha1).digest()
     off = digest[-1] & 15
     return f"{(struct.unpack('>I', digest[off:off+4])[0] & 0x7fffffff) % 1000000:06d}"
@@ -54,7 +54,7 @@ admin.req("/setup.php",403,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":
 admin.req("/setup.php",303,form={"action":"unlock","setup_key":SETUP_KEY,"csrf":csrf})
 csrf,html=admin.csrf("/setup.php")
 secret=re.search(r'<pre class="secret">([A-Z2-7]{32})</pre>',html)[1]
-counter=int(time())//30
+counter=int(time.time())//30
 html=admin.req("/setup.php",200,form={"action":"create","csrf":csrf,"email":EMAIL,"password":PASSWORD,"confirm":PASSWORD,"otp":code(secret,counter)})
 recovery=re.findall(r"[a-f0-9]{8}(?:-[a-f0-9]{8}){3}",html)
 require(len(recovery)==10,"setup + 10 recovery codes")
