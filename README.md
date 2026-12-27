@@ -1,10 +1,10 @@
-# StreamControl — 0.2.1 alpha
+# StreamControl — 0.2.2 alpha
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e non usa ancora le API YouTube.
 
-## Cosa c'è nella versione 0.2.1
+## Cosa c'è nella versione 0.2.2
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
@@ -13,11 +13,14 @@ rimane separato; questa release non dipende da WordPress e non usa ancora le API
   sostituzione MFA, recupero amministratore via prova di controllo hosting.
 - Dashboard delle macchine: online, in ritardo, offline, revocata; host, versione,
   ultimo heartbeat; aggiornamento automatico e registro delle attività.
-- Associazione con codice casuale di 256 bit, valido 10 minuti; annullamento e revoca.
+- Pagina Associa regia dedicata, con codice casuale di 256 bit, valido 10 minuti; annullamento e revoca.
 - Integrazione OBS WebSocket 5.x: stato, apertura/chiusura ordinaria,
   start/stop streaming e controllo dalla dashboard con consenso locale.
 - Scelta di profili/raccolte scene esistenti, solo a output fermi; telemetria OBS
   e traffico misurato della scheda di rete sul riepilogo e dettaglio regia.
+- Catalogo di profili e raccolte memorizzato su disco e nel database anche a OBS chiuso.
+- Multiview Program/Preview su richiesta (JPEG, 320 px, circa 4 s, consenso locale).
+- Agent con schede Controllo OBS e Setup e menu a tendina ad alto contrasto.
 - Agent WPF Windows 64 bit: HTTPS outbound, credenziali protette con DPAPI CurrentUser,
   heartbeat ogni 10 secondi con telemetria o controllo remoto (altrimenti 30) e retry progressivo se manca la rete.
 - Icona Windows, tray, opzioni per avvio automatico al login e background.
@@ -25,14 +28,14 @@ rimane separato; questa release non dipende da WordPress e non usa ancora le API
   test, pacchetto webapp, build Windows portabile e installer.
 
 **Non ancora presente:** scheduling, palinsesto
-locale SQLite, YouTube OAuth, miniature, multi-organizzazione e permessi per singola regia, passkey,
+locale SQLite, YouTube OAuth, miniature degli eventi YouTube, multi-organizzazione e permessi per singola regia, passkey,
 invio email automatico, servizio Windows a utente disconnesso,
 internazionalizzazione completa. Queste funzionalità appartengono alle milestone
 successive; la 0.2 può avviare e fermare l'encoder OBS ma non gestisce gli eventi YouTube.
 
 ## Aggiornamento
 
-[Guida per aggiornare alla 0.2.1 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.2.1.md).
+[Guida per aggiornare alla 0.2.2 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.2.2.md).
 [Guida profili e telemetria](docs/TELEMETRIA_OBS.md).
 [Guida al controllo OBS](docs/GESTIONE_OBS.md).
 [Guida alla gestione utenti](docs/GESTIONE_UTENTI.md).

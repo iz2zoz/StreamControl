@@ -8,7 +8,6 @@ requireAccountsSchema();ensureObsSchema();
 sessionInit($_SERVER['REQUEST_METHOD'] !== 'GET' || ($_GET['poll'] ?? '') !== '1');
 $error = '';
 $flash = (string)($_SESSION['flash'] ?? ''); unset($_SESSION['flash']);
-$pairCode = (string)($_SESSION['pair_code'] ?? ''); unset($_SESSION['pair_code']);
 $user = currentUser();
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf(); $action = field('action');
@@ -61,7 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'pair') {
         if (!canManageRegies($user)) { http_response_code(403); exit('Operazione non autorizzata.'); }
         $label = trim(field('label'));
-        if ($label === '' || strlen($label) > 100 || !preg_match('//u',$label)) $error = 'Nome regia non valido (massimo 100 byte).';
+        if ($label === '' || strlen($label) > 100 || !preg_match('//u',$label)) { $_SESSION['pair_error']='Nome regia non valido (massimo 100 byte).';redirect('pairings.php'); }
         else {
             $code = randomToken();
             $db->beginTransaction();
@@ -72,7 +71,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 audit('user:' . $user['id'], 'pair.created', (string)$db->lastInsertId());
                 $db->commit();
             } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
-            $_SESSION['pair_code'] = $code; redirect();
+            $_SESSION['pair_code'] = $code; redirect('pairings.php');
         }
     } elseif ($action === 'revoke' || $action === 'cancel') {
         if (!canManageRegies($user)) { http_response_code(403); exit('Operazione non autorizzata.'); }
@@ -83,13 +82,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($action === 'revoke' && preg_match('/^[0-9a-f]{32}$/D',$id)) {
                 if (q('UPDATE sc_agents SET revoked_at=UTC_TIMESTAMP() WHERE id=? AND revoked_at IS NULL', [$id])->rowCount())
                     audit('user:' . $user['id'], 'agent.revoked', $id);
+                q('UPDATE sc_multiview_frames SET enabled=0,payload=NULL,updated_at=NULL WHERE agent_id=?',[$id]);
             } elseif ($action === 'cancel' && preg_match('/^[0-9]{1,18}$/D',$id)) {
                 if (q('UPDATE sc_pairings SET canceled_at=UTC_TIMESTAMP() WHERE id=? AND consumed_at IS NULL AND canceled_at IS NULL', [$id])->rowCount())
                     audit('user:' . $user['id'], 'pair.canceled', $id);
             } else { throw new InvalidArgumentException('ID non valido'); }
             $db->commit();
         } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
-        $_SESSION['flash'] = $action === 'revoke' ? 'Credenziale della regia revocata.' : 'Codice annullato.'; redirect();
+        $_SESSION['flash'] = $action === 'revoke' ? 'Credenziale della regia revocata.' : 'Codice annullato.'; redirect($action==='cancel'?'pairings.php':'index.php');
     } else { http_response_code(400); exit('Azione non valida.'); }
 }
 if (!$user) {
@@ -116,23 +116,18 @@ if ($view === 'audit'): ?>
 </tbody></table></div>
 <?php else:
 $agents = q('SELECT a.id,a.label,a.hostname,a.agent_version,a.last_seen,a.revoked_at,s.state AS obs_state,s.updated_at AS obs_updated_at,d.payload AS obs_payload,d.updated_at AS details_updated_at FROM sc_agents a LEFT JOIN sc_obs_status s ON s.agent_id=a.id LEFT JOIN sc_obs_details d ON d.agent_id=a.id ORDER BY a.revoked_at IS NOT NULL,a.label,a.id')->fetchAll();
-$pairings = canManageRegies($user) ? q('SELECT id,label,expires_at FROM sc_pairings WHERE expires_at>UTC_TIMESTAMP() AND consumed_at IS NULL AND canceled_at IS NULL ORDER BY id DESC LIMIT 100')->fetchAll() : [];
+
 $labels = ['online'=>'Online','stale'=>'Ritardo','offline'=>'Offline','waiting'=>'Attesa','revoked'=>'Revocata'];
 $counts = array_fill_keys(array_keys($labels), 0);
 foreach($agents as &$agent) { $agent['status'] = statusOf($agent['last_seen'],$agent['revoked_at'],time()); $counts[$agent['status']]++; } unset($agent);
 ?>
 <div class="heading"><div><p class="eyebrow">Centro operativo</p><h1>Regie di streaming</h1><p>Stato delle postazioni associate · <?= e(localDate(gmdate('Y-m-d H:i:s'))) ?></p></div><a class="button secondary" href="index.php">Aggiorna</a></div>
 <?php notice($error); notice($flash,'success'); ?>
-<?php if ($pairCode !== ''): ?>
-<div class="panel pairing-result"><h2>Codice di associazione</h2><p>Valido per 10 minuti e utilizzabile una sola volta. Copialo nell’agent Windows; non sarà mostrato nuovamente dopo l'aggiornamento della pagina.</p>
-<pre class="secret"><?= e($pairCode) ?></pre>
-<p class="muted">Server: <strong><?= e(rtrim($cfg['base_url'],'/')) ?></strong></p></div>
-<?php endif; ?>
 <section class="metrics" aria-label="Riepilogo regie">
 <?php foreach(['online','stale','offline','revoked'] as $s): ?>
 <div class="panel metric"><span class="badge <?= e($s) ?>"><?= e($labels[$s]) ?></span><strong><?= e($counts[$s]) ?></strong><span>postazioni</span></div>
 <?php endforeach; ?></section>
-<div class="layout"><section class="panel">
+<div><section class="panel">
 <div class="section-head"><h2>Postazioni</h2><span class="muted"><?= count($agents) ?> registrate</span></div>
 <?php if (!$agents): ?><div class="empty"><div class="empty-icon">▣</div><h3>Nessuna regia associata</h3><p>Genera un codice e inseriscilo nell’agent installato sul PC di streaming.</p></div>
 <?php else: ?><div class="table-wrap"><table><thead><tr><th>Regia</th><th>Stato agent</th><th>OBS / streaming</th><th>Rete ↑ / ↓</th><th>Ultimo contatto</th><th>Versione</th><th></th></tr></thead><tbody>
@@ -147,8 +142,7 @@ $health=obsHealth($obsRecent?$a['obs_state']:'unknown',$d);
 <td><small>↑ <?= e(obsRate($d,'up_kbps')) ?></small><small>↓ <?= e(obsRate($d,'down_kbps')) ?></small></td><td><?= e(localDate($a['last_seen'])) ?></td><td><?= e($a['agent_version']) ?></td>
 <td><?php if (!$a['revoked_at'] && canManageRegies($user)): ?><form method="post" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="<?= e($a['id']) ?>"><button class="danger" type="submit">Revoca</button></form><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>
 </tbody></table></div><?php endif; ?>
+<?php if (!canManageRegies($user)): ?><p class="hint">Accesso in consultazione. Le operazioni sono riservate agli operatori e agli amministratori.</p><?php endif; ?>
 <p class="hint">Online: contatto negli ultimi 75 s · Ritardo: 76–180 s · Offline: oltre 180 s. Lo stato OBS è separato dallo stato dell’agent; non certifica la diretta su YouTube.</p></section>
-<?php if (canManageRegies($user)): ?><aside class="panel"><h2>Associa regia</h2><p>Prepara un codice per una nuova postazione Windows.</p><form method="post"><?= csrfField() ?><input type="hidden" name="action" value="pair"><label>Nome postazione<input name="label" placeholder="Regia principale" maxlength="100" required></label><button>Genera codice</button></form>
-<?php if ($pairings): ?><div class="section-head pending"><h3>Codici in attesa</h3></div><?php foreach($pairings as $p): ?><div class="pending-row"><div><strong><?= e($p['label']) ?></strong><small>Scade <?= e(localDate($p['expires_at'])) ?></small></div><form method="post"><?= csrfField() ?><input type="hidden" name="action" value="cancel"><input type="hidden" name="id" value="<?= e($p['id']) ?>"><button class="ghost">Annulla</button></form></div><?php endforeach; ?><?php endif; ?>
-</aside><?php else: ?><aside class="panel"><h2>Accesso in consultazione</h2><p>Puoi consultare lo stato delle regie. Le operazioni di configurazione sono riservate agli operatori e agli amministratori.</p></aside><?php endif; ?></div>
+</div>
 <?php endif; pageEnd(); ?>

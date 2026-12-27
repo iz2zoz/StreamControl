@@ -29,6 +29,51 @@
    <Setter Property="Padding" Value="10,8"/>
    <Setter Property="FontSize" Value="14"/>
   </Style>
+  <!-- Keep the native ComboBox template (keyboard and accessibility) with matching text colors. -->
+  <Style TargetType="ComboBox">
+   <Setter Property="Foreground" Value="#142337"/>
+   <Setter Property="Background" Value="#F4F7FA"/>
+   <Setter Property="BorderBrush" Value="#77869A"/>
+   <Setter Property="Padding" Value="8,5"/>
+   <Setter Property="FontSize" Value="14"/>
+   <Setter Property="ItemTemplate"><Setter.Value><DataTemplate>
+    <TextBlock Text="{Binding}" Foreground="#142337" TextWrapping="NoWrap"/>
+   </DataTemplate></Setter.Value></Setter>
+   <Style.Resources>
+    <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#142337"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+    <Style TargetType="ComboBoxItem">
+     <Setter Property="Foreground" Value="#142337"/>
+     <Setter Property="Background" Value="#F4F7FA"/>
+     <Setter Property="Padding" Value="8,5"/>
+     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+     <Setter Property="Template">
+      <Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+       <Border x:Name="ItemBorder" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+        <ContentPresenter/>
+       </Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#BEECE3"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#AED6ED"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".6"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value>
+     </Setter>
+    </Style>
+   </Style.Resources>
+  </Style>
+  <Style TargetType="TabItem">
+   <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+   <Setter Property="Padding" Value="20,12"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+    <Border x:Name="TabBorder" Background="#172436" Padding="{TemplateBinding Padding}" BorderThickness="0,0,0,3" BorderBrush="#35465C">
+     <ContentPresenter ContentSource="Header" HorizontalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="TabBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/><Setter TargetName="TabBorder" Property="Background" Value="#243448"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabBorder" Property="Background" Value="#2C4056"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style TargetType="Button">
    <Setter Property="Foreground" Value="#0B231E"/>
    <Setter Property="Background" Value="{StaticResource AccentBrush}"/>

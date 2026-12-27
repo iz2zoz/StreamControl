@@ -24,6 +24,11 @@ if(network.UpKbps!=6400||network.DownKbps!=1600||NetworkTelemetry.AddRates(new O
 using(var doc=JsonDocument.Parse(JsonSerializer.Serialize(new ObsDetails{StreamCounter=nextCounter})))
     if(doc.RootElement.TryGetProperty("StreamCounter",out _)||doc.RootElement.TryGetProperty("streamCounter",out _))throw new Exception("Raw counter serialized.");
 if(ObsCatalog.ValidName("")||ObsCatalog.ValidName(new string('a',129))||!ObsCatalog.ValidName("Messa – HD"))throw new Exception("Catalog name validation.");
+var cache=new ObsCatalogCache().Update(new ObsDetails{Profiles=["HD","UHD"],Collections=["Messa"]},DateTimeOffset.UtcNow);
+var retained=cache.Update(new ObsDetails(),DateTimeOffset.UtcNow);
+if(retained.Profiles?.Names.Length!=2||retained.Collections?.Names.Length!=1||
+    retained.ForHeartbeat(new ObsDetails{Profiles=["HD"]}).Profiles is not null||
+    retained.ForHeartbeat(null).Profiles is null)throw new Exception("Catalog cache lost or duplicated.");
 var builder=WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 var app=builder.Build();
@@ -64,6 +69,12 @@ app.Run(async context=>{
             throw new Exception("Selection argument mismatch.");
         await Send(ws,new {op=7,d=new {requestType=type,requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100}}},cancel.Token);
     }
+    var screenshot=await Receive(ws,cancel.Token);d=screenshot.GetProperty("d");
+    var shotArgs=d.GetProperty("requestData");
+    if(d.GetProperty("requestType").GetString()!="GetSourceScreenshot"||shotArgs.GetProperty("sourceName").GetString()!="Program test"||
+       shotArgs.GetProperty("imageFormat").GetString()!="jpg"||shotArgs.GetProperty("imageWidth").GetInt32()!=320||
+       shotArgs.GetProperty("imageCompressionQuality").GetInt32()!=45)throw new Exception("Screenshot request mismatch.");
+    await Send(ws,new {op=7,d=new {requestType="GetSourceScreenshot",requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100},responseData=new {imageData="fixture"}}},cancel.Token);
     var next=await Receive(ws,cancel.Token);
     await Send(ws,new {op=7,d=new {requestType="StartStream",requestId="wrong-id",requestStatus=new {result=true,code=100}}},cancel.Token);
 });
@@ -83,6 +94,8 @@ try{
     catch(ArgumentException){}
     await client.RequestAsync("SetCurrentProfile",cancel.Token,"Test");
     await client.RequestAsync("SetCurrentSceneCollection",cancel.Token,"Regia 2");
+    var screenshot=await client.RequestAsync("GetSourceScreenshot",cancel.Token,"Program test");
+    if(screenshot.GetProperty("imageData").GetString()!="fixture")throw new Exception("Screenshot response mismatch.");
     try{await client.RequestAsync("StartStream",cancel.Token);throw new Exception("Unexpected mismatched response accepted");}
     catch(InvalidDataException){}
     Console.WriteLine("PASS: OBS auth, WebSocket handshake, status, catalog selection, allowlist, response correlation and telemetry deltas");

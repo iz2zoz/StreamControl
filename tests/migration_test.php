@@ -40,3 +40,11 @@ $db->commit();
 $command=q('SELECT * FROM sc_obs_commands WHERE id=?',[$cid])->fetch();
 if($command['dispatched_at']!==null||obsCommandLabel($command)!=='Scaduto senza invio')throw new RuntimeException('Expired command status incorrect.');
 echo "PASS: expired OBS command not delivered\n";
+require __DIR__.'/../webapp/private/multiview.php';
+foreach(['sc_obs_catalog','sc_multiview_watch','sc_multiview_frames'] as $table)
+    if((int)q("SELECT COUNT(*) FROM $table")->fetchColumn()!==0)throw new RuntimeException('Unexpected new table data.');
+catalogHeartbeat($aid,$snapshot,['profiles'=>['HD'],'collections'=>['Messa']],[]);
+catalogHeartbeat($aid,['state'=>'closed'],null,[]);
+ensureObsSchema();
+if((catalogForAgent($aid)['profiles']['names']??[])!==['HD'])throw new RuntimeException('Catalog lost during closed heartbeat/migration.');
+echo "PASS: additive 0.2.2 migration and persistent offline catalog\n";

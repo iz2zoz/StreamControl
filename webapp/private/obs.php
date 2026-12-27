@@ -7,8 +7,8 @@ const OBS_OUTCOMES=['success'=>'Completato','rejected'=>'Rifiutato','uncertain'=
 const OBS_RESULTS=['verified'=>'Stato richiesto verificato','already'=>'Stato già raggiunto','not_allowed'=>'Condizioni di sicurezza non soddisfatte','connection'=>'OBS WebSocket non disponibile','timeout'=>'Tempo scaduto; verifica OBS','error'=>'Errore locale, verifica OBS','disabled'=>'Controllo remoto disattivato','changed'=>'Stato o autorizzazioni cambiati','canceled'=>'Annullato prima dell’invio'];
 function ensureObsSchema(): void {
     global $db;
-    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_obs_status','sc_obs_commands','sc_obs_details','sc_obs_command_targets')")->fetchColumn();
-    if($n===4)return;
+    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_obs_status','sc_obs_commands','sc_obs_details','sc_obs_command_targets','sc_obs_catalog','sc_multiview_watch','sc_multiview_frames')")->fetchColumn();
+    if($n===7)return;
     foreach(explode(';',(string)file_get_contents(__DIR__.'/obs_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
 }
 function obsSnapshotValid($v): bool {

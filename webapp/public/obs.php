@@ -4,6 +4,7 @@ require dirname(__DIR__).'/private/bootstrap.php';
 require dirname(__DIR__).'/private/accounts.php';
 require dirname(__DIR__).'/private/obs.php';
 require dirname(__DIR__).'/private/view.php';
+require dirname(__DIR__).'/private/multiview.php';
 requireAccountsSchema();sessionInit($_SERVER['REQUEST_METHOD']!=='GET'||($_GET['poll']??'')!=='1');
 $user=requireUser();ensureObsSchema();
 $id=$_GET['agent']??'';
@@ -54,6 +55,7 @@ $fresh=$agent['revoked_at']===null && obsFresh($s);
 $pending=obsPending($id);
 $detailRow=q('SELECT * FROM sc_obs_details WHERE agent_id=?',[$id])->fetch()?:null;
 $details=$fresh?obsDecodeDetails($detailRow):null;
+$catalog=catalogForAgent($id);
 $health=obsHealth($fresh?$s['state']:'unknown',$details);
 $history=q('SELECT c.*,u.email,t.target_name FROM sc_obs_commands c JOIN sc_users u ON u.id=c.actor_id LEFT JOIN sc_obs_command_targets t ON t.command_id=c.id WHERE c.agent_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 50',[$id])->fetchAll();
 pageStart('Controllo OBS',true);
@@ -80,7 +82,7 @@ pageStart('Controllo OBS',true);
 <?php foreach(OBS_ACTIONS as $code=>$label): if(obsSelection($code))continue; ?><form method="post"><?= csrfField() ?><button name="action" value="<?= e($code) ?>" <?= obsAllowed($s,$code)?'':'disabled' ?> <?= in_array($code,['close','start_stream','stop_stream'],true)?'data-confirm="'.e($label.' sulla regia '.$agent['label'].'?').'"':'' ?>><?= e($label) ?></button></form><?php endforeach; ?>
 </div>
 <h3 class="setup-next">Configurazione OBS</h3>
-<?php if($details===null): ?><p class="hint">Catalogo non disponibile: aggiorna l’agent alla 0.2.1 e apri OBS.</p>
+<?php if($details===null): ?><p class="hint">Catalogo non disponibile: apri OBS per aggiornare il catalogo live.</p>
 <?php elseif(empty($details['selection_enabled'])): ?><p class="hint">Abilita il consenso al cambio profilo/raccolta nell'agent.</p>
 <?php else: ?>
 <?php foreach(['set_profile'=>['profiles','profile','Profilo'],'set_collection'=>['collections','collection','Raccolta scene']] as $code=>[$list,$current,$label]):
@@ -93,6 +95,14 @@ $names=$details[$list]??[];$allowed=count($names)>0&&obsAllowed($s,$code,$detail
 <?php endif; ?>
 <p class="hint">Scadenza 60 s prima dell’invio. Nessun reinvio automatico. La chiusura richiede che gli output siano fermi.</p><?php endif; ?>
 </aside></div>
+<section class="panel setup-next"><h2>Catalogo memorizzato</h2>
+<p class="hint">Ultimo elenco rilevato da OBS. Rimane disponibile anche a OBS chiuso o agent offline; non indica il profilo attivo e non autorizza comandi.</p>
+<div class="catalog-grid">
+<?php foreach(['profiles'=>'Profili','collections'=>'Raccolte scene'] as $kind=>$label): $entry=$catalog[$kind]??null; ?>
+<div><h3><?= e($label) ?></h3>
+<?php if($entry): ?><p class="muted">Rilevato <?= e(localDate($entry['observed_at'])) ?></p><ul><?php foreach($entry['names'] as $name): ?><li><?= e($name) ?></li><?php endforeach; ?></ul>
+<?php else: ?><p class="muted">Non ancora rilevato</p><?php endif; ?></div><?php endforeach; ?>
+</div></section>
 <section class="panel setup-next">
 <div class="section-head"><h2>Telemetria istantanea</h2><?php if($details): ?><span class="muted"><?= e(localDate($detailRow['updated_at'])) ?></span><?php endif; ?></div>
 <?php if($details===null): ?><p class="muted">Dati non disponibili o non aggiornati. Nessun valore precedente viene presentato come attuale.</p><?php else: ?>

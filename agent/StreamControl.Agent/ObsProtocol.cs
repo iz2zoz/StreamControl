@@ -56,13 +56,16 @@ internal sealed class ObsProtocol : IDisposable
     internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct,string? target=null)
     {
         // Only requests used by this agent; no arbitrary commands or request data.
-        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection"))
+        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection" or "GetCurrentProgramScene" or "GetStudioModeEnabled" or "GetCurrentPreviewScene" or "GetSourceScreenshot"))
             throw new ArgumentException("Richiesta OBS non consentita.");
         string id=Guid.NewGuid().ToString("N");
         if(type is "SetCurrentProfile" or "SetCurrentSceneCollection"){
             if(!ObsCatalog.ValidName(target))throw new ArgumentException("Nome OBS non valido.");
             object requestData=type=="SetCurrentProfile"?new {profileName=target}:(object)new {sceneCollectionName=target};
             await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData}},ct);
+        }else if(type=="GetSourceScreenshot"){
+            if(!ObsCatalog.ValidName(target))throw new ArgumentException("Scena non valida.");
+            await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData=new {sourceName=target,imageFormat="jpg",imageWidth=320,imageCompressionQuality=45}}},ct);
         }else{
             if(target is not null)throw new ArgumentException("Parametro non previsto.");
             await SendAsync(new {op=6,d=new {requestType=type,requestId=id}},ct);

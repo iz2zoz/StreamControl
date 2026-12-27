@@ -104,7 +104,7 @@ csrf,html=admin.csrf()
 require("Regie di streaming" in html,"MFA login")
 admin.req("/index.php",403,form={"action":"pair","csrf":"bad","label":"A"})
 admin.req("/index.php",303,form={"action":"pair","csrf":csrf,"label":"Regia <test>"})
-csrf,html=admin.csrf()
+csrf,html=admin.csrf("/pairings.php")
 pair=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
 require("Regia &lt;test&gt;" in html,"escaping pairing label")
 agent=Client()
@@ -161,6 +161,7 @@ html=submit(replay,"/enroll.php","unlock",expected=200,code=invite)
 require("Codice non valido" in html,"invite single-use")
 login(viewer,viewer_email,PASSWORD,vcodes[0])
 viewer.req("/users.php",403)
+viewer.req("/pairings.php",403)
 viewer.req("/index.php?view=audit",403)
 c,_=viewer.csrf()
 viewer.req("/index.php",403,form={"csrf":c,"action":"pair","label":"Viewer must not pair"})
@@ -227,7 +228,7 @@ finally:
 # agent claims a command only once. The result is idempotent and agent-bound.
 def create_regia(label):
     submit(owner,"/index.php","pair",label=label)
-    _,html=owner.csrf()
+    _,html=owner.csrf("/pairings.php")
     pairing=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
     client=Client()
     info=json.loads(client.req("/api.php?action=pair",201,body={"pairing_code":pairing,"hostname":label,"agent_version":"0.2.0"}))
@@ -327,3 +328,38 @@ require("Dati non disponibili o non aggiornati" in html,"old heartbeat invalidat
 html=submit(owner,obs_url,"set_profile",target="HD",expected=200)
 require("Comando non disponibile" in html,"no selection with legacy agent")
 print("PASS: optional telemetry, escaped catalog, consent, live-output block, actual target and legacy compatibility")
+
+# 0.2.2: an OBS catalog remains useful for planning but cannot authorize a command.
+cached={"profiles":{"names":["Offline <profile>"],"observed_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())}}
+heartbeat={"agent_id":obs_info["agent_id"],"hostname":"OBS-TEST","agent_version":"0.2.2",
+           "obs":{"state":"closed","recording":False,"safe_to_close":False,"remote_enabled":True},
+           "obs_catalog":cached,"multiview_enabled":True}
+obs_agent.req("/api.php?action=heartbeat",200,body=heartbeat,token=obs_info["token"])
+html=owner.req(obs_url,200)
+require("Catalogo memorizzato" in html and "Offline &lt;profile&gt;" in html,"catalog available with OBS closed")
+html=submit(owner,obs_url,"set_profile",target="Offline <profile>",expected=200)
+require("Comando non disponibile" in html,"cached profile cannot authorize command")
+# No watcher: agent cannot upload frames for storage.
+jpeg="/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABIMDRANCxIQDhAUExIVGywdGxgYGzYnKSAsQDlEQz85Pj1HUGZXR0thTT0+WXlaYWltcnNyRVV9hnxvhWZwcm7/2wBDARMUFBsXGzQdHTRuST5Jbm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm7/wAARCAASACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDMooorpOIKKKKACiiigAooooA//9k="
+frame={"state":"ok","program_name":"PGM <test>","program_jpeg":jpeg,
+       "preview_state":"off","preview_name":None,"preview_jpeg":None}
+upload={"agent_id":obs_info["agent_id"],"frame":frame}
+require(not json.loads(obs_agent.req("/api.php?action=multiview",200,body=upload,token=obs_info["token"]))["active"],"no watcher, no image retention")
+Client().req("/multiview.php",303)
+Client().req("/multiview_data.php",303,form={"csrf":"bad"})
+viewer.req("/multiview_data.php",403,form={"csrf":"bad"})
+vc,_=viewer.csrf("/multiview.php")
+viewer.req("/multiview_data.php",200,form={"csrf":vc})
+heartbeat["obs"]["state"]="ready";heartbeat["obs"]["safe_to_close"]=True
+require(json.loads(obs_agent.req("/api.php?action=heartbeat",200,body=heartbeat,token=obs_info["token"]))["multiview_active"],"viewer lease enables capture")
+obs_agent.req("/api.php?action=multiview",401,body=upload)
+obs_agent.req("/api.php?action=multiview",400,body={**upload,"frame":{**frame,"program_jpeg":"not-jpeg"}},token=obs_info["token"])
+require(json.loads(obs_agent.req("/api.php?action=multiview",200,body=upload,token=obs_info["token"]))["active"],"valid JPEG accepted")
+wall=json.loads(viewer.req("/multiview_data.php",200,form={"csrf":vc}))
+row=next(a for a in wall["regies"] if a["id"]==obs_info["agent_id"])
+require(row["frame"]["program_jpeg"]==jpeg and row["frame"]["preview_state"]=="off","authorized viewer receives program and preview status")
+heartbeat["multiview_enabled"]=False
+obs_agent.req("/api.php?action=heartbeat",200,body=heartbeat,token=obs_info["token"])
+wall=json.loads(viewer.req("/multiview_data.php",200,form={"csrf":vc}))
+require(next(a for a in wall["regies"] if a["id"]==obs_info["agent_id"])["frame"] is None,"disabled consent clears frames")
+require(not json.loads(obs_agent.req("/api.php?action=multiview",200,body=upload,token=obs_info["token"]))["active"],"disabled agent cannot upload")

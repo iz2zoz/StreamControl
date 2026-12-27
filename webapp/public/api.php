@@ -4,6 +4,7 @@ define('SC_API', true);
 require dirname(__DIR__) . '/private/bootstrap.php';
 require dirname(__DIR__).'/private/accounts.php';
 require dirname(__DIR__).'/private/obs.php';
+require dirname(__DIR__).'/private/multiview.php';
 header('Content-Type: application/json; charset=utf-8');
 function reply(int $status, array $body): never {
     http_response_code($status); echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR); exit;
@@ -11,7 +12,7 @@ function reply(int $status, array $body): never {
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { header('Allow: POST'); reply(405,['error'=>'method_not_allowed']); }
 if (!preg_match('~^application/json(?:\s*;|$)~i', (string)($_SERVER['CONTENT_TYPE'] ?? ''))) reply(415,['error'=>'json_required']);
 $action = $_GET['action'] ?? '';
-$maxBody=$action==='heartbeat'?65536:4096;
+$maxBody=$action==='heartbeat'?65536:($action==='multiview'?180224:4096);
 if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > $maxBody) reply(413,['error'=>'payload_too_large']);
 $raw = file_get_contents('php://input', false, null, 0, $maxBody+1);
 if ($raw === false || strlen($raw) > $maxBody) reply(413,['error'=>'payload_too_large']);
@@ -41,6 +42,26 @@ if ($action === 'pair') {
         reply(201,['agent_id'=>$id,'label'=>$p['label'],'token'=>$token,'heartbeat_seconds'=>30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')]);
     } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
 }
+if ($action === 'multiview') {
+    $token=$_SERVER['HTTP_X_STREAMCONTROL_TOKEN']??'';
+    $id=param($body,'agent_id',32);
+    if(!is_string($token)||!preg_match('/^[0-9a-f]{64}$/D',$token)||!preg_match('/^[0-9a-f]{32}$/D',$id))reply(401,['error'=>'unauthorized']);
+    if(!q('SELECT id FROM sc_agents WHERE id=? AND token_hash=? AND revoked_at IS NULL',[$id,tokenHash($token)])->fetchColumn())reply(401,['error'=>'unauthorized_or_revoked']);
+    ensureObsSchema();
+    $frame=multiviewNormalize($body['frame']??null);
+    if($frame===null)reply(400,['error'=>'invalid_frame']);
+    $db->beginTransaction();
+    try{
+        $a=q('SELECT id FROM sc_agents WHERE id=? AND token_hash=? AND revoked_at IS NULL FOR UPDATE',[$id,tokenHash($token)])->fetchColumn();
+        if(!$a){$db->rollBack();reply(401,['error'=>'unauthorized_or_revoked']);}
+        $enabled=(bool)q('SELECT enabled FROM sc_multiview_frames WHERE agent_id=?',[$id])->fetchColumn();
+        $active=$enabled&&multiviewWatching();
+        if($active)q('UPDATE sc_multiview_frames SET payload=?,updated_at=UTC_TIMESTAMP() WHERE agent_id=? AND enabled=1',
+            [json_encode($frame,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$id]);
+        else q('UPDATE sc_multiview_frames SET payload=NULL,updated_at=NULL WHERE agent_id=?',[$id]);
+        $db->commit();reply(200,['active'=>$active]);
+    }catch(Throwable $ex){if($db->inTransaction())$db->rollBack();throw $ex;}
+}
 if ($action === 'heartbeat') {
     $token = $_SERVER['HTTP_X_STREAMCONTROL_TOKEN'] ?? '';
     if (!is_string($token) || !preg_match('/^[0-9a-f]{64}$/D',$token)) reply(401,['error'=>'unauthorized']);
@@ -48,6 +69,9 @@ if ($action === 'heartbeat') {
     if (!preg_match('/^[0-9a-f]{32}$/D',$id)) reply(400,['error'=>'invalid_agent_id']);
     $hostname = param($body,'hostname',100); $version = param($body,'agent_version',40);
     $hasObs=array_key_exists('obs',$body);
+    $cache=catalogNormalize($body['obs_catalog']??[]);
+    $multiviewEnabled=$body['multiview_enabled']??false;
+    if($cache===null||!is_bool($multiviewEnabled))reply(400,['error'=>'invalid_catalog_or_multiview']);
     $snapshot=$body['obs']??null;$result=$body['obs_result']??null;
     $rawDetails=$body['obs_details']??null;$details=$rawDetails===null?null:obsDetailsNormalize($rawDetails);
     if($rawDetails!==null&&(!$hasObs||$details===null))reply(400,['error'=>'invalid_obs_details']);
@@ -68,9 +92,14 @@ if ($action === 'heartbeat') {
         if (!$a || $a['revoked_at'] !== null) { $db->rollBack(); reply(401,['error'=>'unauthorized_or_revoked']); }
         q('UPDATE sc_agents SET last_seen=UTC_TIMESTAMP(),hostname=?,agent_version=? WHERE id=?', [$hostname,$version,$id]);
         $command=$hasObs?obsHeartbeat($id,$snapshot,$result,$details):null;
+        $watching=false;
+        if($hasObs){
+            catalogHeartbeat($id,$snapshot,$details,$cache);
+            $watching=multiviewHeartbeat($id,$multiviewEnabled,$snapshot['state']);
+        }
         $db->commit();
-        $response=['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>$hasObs&&($snapshot['remote_enabled']||$details!==null)?10:30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')];
-        if($hasObs){$response['obs_protocol']=1;$response['obs_details_version']=1;$response['obs_command']=$command;if($result!==null)$response['obs_result_ack']=$result['id'];}
+        $response=['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>$hasObs&&($snapshot['remote_enabled']||$details!==null||$multiviewEnabled)?10:30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')];
+        if($hasObs){$response['multiview_active']=$watching;$response['obs_protocol']=1;$response['obs_details_version']=1;$response['obs_command']=$command;if($result!==null)$response['obs_result_ack']=$result['id'];}
         reply(200,$response);
     } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
 }

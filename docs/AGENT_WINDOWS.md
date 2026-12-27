@@ -1,4 +1,4 @@
-# Agent Windows 0.2.1
+# Agent Windows 0.2.2
 
 ## Esecuzione / associazione
 Target Windows 10/11 x64 compatibile con .NET 10. Questa alpha è una normale
@@ -8,7 +8,7 @@ Controllo OBS locale e remoto opzionale, vedi GESTIONE_OBS.md.
 
 1. Compila il progetto o scarica l'artefatto compilato da GitHub Actions.
 2. Avvia `StreamControl.Agent.exe` dalla cartella portabile oppure l'installer
-   `StreamControl-Agent-0.2.1-win-x64-setup.exe` se la build è riuscita.
+   `StreamControl-Agent-0.2.2-win-x64-setup.exe` se la build è riuscita.
 3. Nella webapp, generare un codice di associazione (validità 10 minuti).
 4. Nell'agent, inserire l'URL HTTPS (directory pubblica, non index.php),
    incollare il codice monouso e premere **Associa postazione**.
@@ -30,7 +30,7 @@ di pairing si perde prima del salvataggio, può essere creata una postazione
 orfana: revocarla dalla dashboard e ripetere l'associazione.
 
 ## Aggiornamento da versioni precedenti
-Vedi [AGGIORNAMENTO_0.2.1.md](AGGIORNAMENTO_0.2.1.md). Prima di aggiornare
+Vedi [AGGIORNAMENTO_0.2.2.md](AGGIORNAMENTO_0.2.2.md). Prima di aggiornare
 chiudi completamente l'agent, anche dalla tray. Il file credenziali è invariato.
 
 ## Compilazione locale (PC Windows)
@@ -64,3 +64,6 @@ Scaricare solo artefatti di una run verde; se il job non passa, conservare
 il log e correggere prima di installare.
 
 Nessun token GitHub/YouTube è richiesto nei sorgenti o nella pipeline.
+
+La scheda Setup contiene associazione, configurazione OBS, preferenze e consenso Multiview.
+Vedi [guida Multiview e catalogo](AGGIORNAMENTO_0.2.2.md).

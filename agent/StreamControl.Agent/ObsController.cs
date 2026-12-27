@@ -18,7 +18,7 @@ internal sealed record ObsCommandResult(
     [property:JsonPropertyName("outcome")] string Outcome,
     [property:JsonPropertyName("result_code")] string Code);
 internal sealed record ObsOutcome(string Outcome,string Code);
-internal static class ObsController
+internal static partial class ObsController
 {
     internal static bool KnownAction(string? action)=>action is "open" or "close" or "start_stream" or "stop_stream" or "set_profile" or "set_collection";
     // A single obs64.exe, same configured binary and Windows session. Ambiguous or

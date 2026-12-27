@@ -68,3 +68,23 @@ salvato separatamente nella coda e verificato alla consegna e in locale.
 Nessun cambio senza opt-in aggiuntivo, dati freschi e output fermi.
 Un heartbeat precedente senza dettagli rimuove il catalogo/telemetria
 precedente; i vecchi client continuano a usare i quattro comandi originali.
+
+## Estensioni 0.2.2
+
+Nell'heartbeat opzionale `obs_catalog`: oggetto con `profiles` e `collections`,
+ciascuno null o {names: string[], observed_utc: ISO 8601 UTC}. Se l'elenco live
+è inviato in obs_details, il corrispondente elenco memorizzato non viene duplicato.
+Il catalogo persistente non abilita mai le azioni immediate. `multiview_enabled`
+è il consenso locale. La risposta contiene `multiview_active` (bool).
+
+`POST api.php?action=multiview` — JSON, stesso header token dell'heartbeat.
+Corpo: agent_id e frame (state ok/closed/unavailable, program_name,
+program_jpeg, preview_state ok/off/unavailable, preview_name, preview_jpeg).
+JPEG base64 senza prefisso, massimo 60 KiB binari ciascuno, 320 px di larghezza
+massima. Campi sconosciuti scartati. Risposta {active: bool}. Non aggiorna
+heartbeat, non impartisce comandi, rifiuta credenziali revocate. Invio solo
+con consenso locale e richiesta di visione recente.
+
+`POST multiview_data.php`: sessione autenticata e CSRF form, rinnova la
+richiesta di visione per 16 s, restituisce esclusivamente regie non revocate,
+con miniature recenti. Il polling non estende la durata della sessione.

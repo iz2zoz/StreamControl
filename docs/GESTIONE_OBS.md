@@ -1,4 +1,4 @@
-# Gestione OBS — StreamControl 0.2.1 alpha
+# Gestione OBS — StreamControl 0.2.2 alpha
 
 Per cataloghi, cambio profilo/raccolta e telemetria estesa vedi TELEMETRIA_OBS.md.
 
@@ -82,4 +82,6 @@ abbia avviato o terminato l'evento.
 Palinsesto e scheduling locale, sincronizzazione delle operazioni,
 gestione eventi YouTube (OAuth, titolo, descrizione, miniatura, playlist),
 gestione del pre-roll/post-roll tramite le macro OBS, recovery e gestione
-conflitti. Nessuna schedulazione automatica in 0.2.1.
+conflitti. Nessuna schedulazione automatica in 0.2.2.
+
+Per le schede dell’agent, la cache offline e la Multiview, vedi [AGGIORNAMENTO_0.2.2.md](AGGIORNAMENTO_0.2.2.md).

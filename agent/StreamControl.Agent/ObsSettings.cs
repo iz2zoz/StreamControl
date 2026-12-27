@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 
 namespace StreamControl.Agent;
-internal sealed record ObsSettings(string Executable, int Port, string Password, bool RemoteEnabled, string NetworkId="", bool RemoteSelectionEnabled=false)
+internal sealed record ObsSettings(string Executable, int Port, string Password, bool RemoteEnabled, string NetworkId="", bool RemoteSelectionEnabled=false, bool MultiviewEnabled=false)
 {
     internal static ObsSettings Default => new(
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"obs-studio","bin","64bit","obs64.exe"),4455,"",false);
