@@ -29,37 +29,73 @@
    <Setter Property="Padding" Value="10,8"/>
    <Setter Property="FontSize" Value="14"/>
   </Style>
-  <!-- Keep the native ComboBox template (keyboard and accessibility) with matching text colors. -->
+  <!-- All application ComboBoxes are non-editable. Own the complete visual
+       palette so neither the native Windows theme nor the implicit TextBlock
+       style can produce light text on a light background. Keep the WPF
+       selector, focus, keyboard navigation and native automation peer. -->
   <Style TargetType="ComboBox">
-   <Setter Property="Foreground" Value="#142337"/>
-   <Setter Property="Background" Value="#F4F7FA"/>
-   <Setter Property="BorderBrush" Value="#77869A"/>
-   <Setter Property="Padding" Value="8,5"/>
+   <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+   <Setter Property="Background" Value="#0F1B29"/>
+   <Setter Property="BorderBrush" Value="{StaticResource LineBrush}"/>
+   <Setter Property="Padding" Value="10,8"/>
    <Setter Property="FontSize" Value="14"/>
-   <Setter Property="ItemTemplate"><Setter.Value><DataTemplate>
-    <TextBlock Text="{Binding}" Foreground="#142337" TextWrapping="NoWrap"/>
-   </DataTemplate></Setter.Value></Setter>
-   <Style.Resources>
-    <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#142337"/><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+   <Setter Property="MinHeight" Value="36"/>
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="ItemContainerStyle"><Setter.Value>
     <Style TargetType="ComboBoxItem">
-     <Setter Property="Foreground" Value="#142337"/>
-     <Setter Property="Background" Value="#F4F7FA"/>
-     <Setter Property="Padding" Value="8,5"/>
+     <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+     <Setter Property="Background" Value="#172436"/>
+     <Setter Property="Padding" Value="10,8"/>
      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-     <Setter Property="Template">
-      <Setter.Value><ControlTemplate TargetType="ComboBoxItem">
-       <Border x:Name="ItemBorder" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
-        <ContentPresenter/>
+     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+      <Border x:Name="ItemBorder" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+       <ContentPresenter TextElement.Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#245459"/></Trigger>
+       <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#344B63"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ItemBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/><Setter TargetName="ItemBorder" Property="BorderThickness" Value="1"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".6"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></Setter.Value></Setter>
+    </Style>
+   </Setter.Value></Setter>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+    <Grid SnapsToDevicePixels="True">
+     <ToggleButton x:Name="DropDownToggle" Focusable="False" ClickMode="Press"
+       IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+       Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+       <Border x:Name="ToggleBorder" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="5">
+        <Path Data="M 0 0 L 4 4 L 8 0" Stroke="{StaticResource TextBrush}" StrokeThickness="1.6" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"/>
        </Border>
        <ControlTemplate.Triggers>
-        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#BEECE3"/></Trigger>
-        <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemBorder" Property="Background" Value="#AED6ED"/></Trigger>
-        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".6"/></Trigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ToggleBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/></Trigger>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="ToggleBorder" Property="BorderBrush" Value="{StaticResource AccentBrush}"/></Trigger>
        </ControlTemplate.Triggers>
-      </ControlTemplate></Setter.Value>
-     </Setter>
-    </Style>
-   </Style.Resources>
+      </ControlTemplate></ToggleButton.Template>
+     </ToggleButton>
+     <ContentPresenter x:Name="SelectionPresenter" IsHitTestVisible="False"
+       Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+       ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" TextElement.Foreground="{StaticResource TextBrush}"
+       HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="10,4,30,4"/>
+     <Border x:Name="FocusRing" IsHitTestVisible="False" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1" CornerRadius="5" Visibility="Collapsed"/>
+     <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding RelativeSource={RelativeSource TemplatedParent}}"
+        AllowsTransparency="True" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}">
+      <Border Background="#172436" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="5"
+        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" Margin="0,2,0,0">
+       <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Contained"/>
+       </ScrollViewer>
+      </Border>
+     </Popup>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".6"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="TabItem">
    <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>

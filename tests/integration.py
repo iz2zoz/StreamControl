@@ -498,6 +498,40 @@ require(cmd["id"]==queued["id"] and cmd["action"]=="start_stream","start stream 
 extended_beat(output=True,result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
 print("PASS: scoped source visibility, local consent, reservation protection, recording and streaming commands")
 
+# 0.9.0: guarded mixer control, role and consent, stale local modifications.
+mic={"name":"Mic <test>","uuid":"11111111-2222-3333-4444-555555555555","db":-12.5,"muted":False,"peak_db":-20.1}
+def audio_beat(input_state=mic, enabled=True, result=None):
+    payload={"agent_id":obs_info["agent_id"],"hostname":"OBS-TEST","agent_version":"0.9.0",
+             "obs":{"state":"streaming","recording":False,"safe_to_close":False,"remote_enabled":True},
+             "obs_details":{**live,"audio_enabled":enabled,"audio":[input_state]}}
+    if result:payload["obs_result"]=result
+    return json.loads(obs_agent.req("/api.php?action=heartbeat",200,body=payload,token=obs_info["token"]))
+def audio_command(action,input_state=mic,value=None,expected=200,client=owner,csrf=sc):
+    payload={k:input_state[k] for k in ("name","uuid","db","muted")}
+    return switch_req(client,csrf,action,expected,target=input_state["name"],context=json.dumps(ctx),audio_command=json.dumps({**payload,"value_db":value}))
+switch_req(owner,sc,"status")
+require(audio_beat()["audio_active"],"selected regia activates audio lease")
+require(switch_req(owner,sc,"status")["audio_allowed"],"operator mixer available")
+require(not switch_req(viewer,vc,"status")["audio_allowed"],"viewer mixer read-only")
+audio_command("mute_input",expected=403,client=viewer,csrf=vc)
+audio_command("set_input_volume",value=27,expected=409)
+audio_command("unmute_input",expected=409)
+audio_beat(enabled=False)
+audio_command("mute_input",expected=409)
+audio_beat()
+queued=audio_command("set_input_volume",value=-6)
+require(audio_beat({**mic,"db":-8})["obs_command"] is None,"local fader changes cancel queued command")
+require(switch_req(owner,sc,"status",watch=queued["id"])["last"]["outcome"]=="canceled","stale audio cancellation visible")
+audio_beat()
+queued=audio_command("mute_input")
+cmd=audio_beat()["obs_command"]
+require(cmd["id"]==queued["id"] and cmd["audio_command"]["name"]==mic["name"] and cmd["audio_command"]["uuid"]==mic["uuid"] and cmd["audio_command"]["value_db"] is None,"scoped explicit mute")
+require(audio_beat()["obs_command"] is None,"mute delivered once")
+audio_beat({**mic,"muted":True},result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
+require(switch_req(owner,sc,"status",watch=cmd["id"])["last"]["outcome"]=="success","audio result verified")
+extended_beat(output=True)
+print("PASS: audio lease, role, consent, stale fader, identity and confirmed mute")
+
 # 0.3.0: persisted schedule, recurrence, conflict, scope, revision and outbox.
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo

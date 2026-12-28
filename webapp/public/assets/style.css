@@ -208,3 +208,19 @@ form.switch-select-regie:not(.inline):not(.logout)>button:not(.ghost){width:auto
 .alert-deliveries{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
 @media(max-width:700px){.alerts-config-grid{grid-template-columns:1fr}.alerts-select label{min-width:0;flex:1 1 100%}.alerts-select button{width:100%}.alert-dashboard .page-actions{width:100%}}
 .alert-delivery-summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.alert-delivery-summary .badge{white-space:normal}
+
+/* Regia live: mixer audio. The peak meter is read-only, the fader submits only on Apply. */
+.switch-audio-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px}
+.switch-audio-row {min-width:0;padding:14px;border:1px solid rgba(135,163,190,.25);border-radius:12px}
+.switch-audio-head {display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.switch-audio-head strong {overflow-wrap:anywhere;min-width:0}
+.switch-audio-track {display:flex;align-items:center;gap:12px;min-height:25px;margin-bottom:10px}
+.switch-audio-meter {width:100%;height:20px;flex:1;min-width:0}
+.switch-audio-meter::-webkit-meter-bar {background:#0b1521;border:1px solid #394c60;border-radius:4px}
+.switch-audio-meter::-webkit-meter-optimum-value {background:#4dd7bf}
+.switch-audio-meter::-webkit-meter-suboptimum-value {background:#d9aa50}
+.switch-audio-meter::-webkit-meter-even-less-good-value {background:#ef7676}
+.switch-audio-level,.switch-audio-value {font-variant-numeric:tabular-nums;white-space:nowrap}
+.switch-audio-controls {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px}
+.switch-audio-controls input[type=range] {width:100%;min-width:0;accent-color:#4dd7bf;padding:0;min-height:32px}
+.switch-audio-controls button {width:100%;white-space:normal;min-height:42px}

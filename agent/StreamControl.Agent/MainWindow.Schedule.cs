@@ -191,13 +191,15 @@ public partial class MainWindow
         var from=new DateTimeOffset(start).ToUnixTimeSeconds();var to=new DateTimeOffset(start.AddDays(range)).ToUnixTimeSeconds();
         var rows=_schedule.Plan.Concat(_schedule.Waiting).Where(e=>(e.StartAt<to&&e.EndAt>=from)||_schedule.Reserved(e)).OrderBy(e=>e.StartAt).Select(e=>{
             bool pending=_schedule.Waiting.Any(x=>x.Id==e.Id);
-            string phases=pending?"YouTube — broadcast in preparazione; nessun avvio autorizzato":string.Join("\n",ScheduleRules.Phases.Select(phase=>{
-                var r=_schedule.Result(e,phase);
-                long due=r?.At??OverrideRules.Due(_schedule,e,phase);
-                return (due==long.MaxValue?"Sospeso":LocalAt(due,"dd/MM HH:mm"))+"  "+PhaseLabel(phase)+" — "+OutcomeLabel(r?.Outcome)+(r is null?"":" ("+CodeLabel(r.Code)+")");
-            }));
-            return new ScheduleRow(e.Id,e.Revision,LocalAt(e.StartAt,"dd/MM/yyyy HH:mm")+" – "+LocalAt(e.EndAt,"dd/MM HH:mm")+"  "+e.Title+(e.Canceled?" · ANNULLATO":"")+(_schedule.Override?.Matches(e)==true?" · OVERRIDE "+OverrideLabel(_schedule.Override.Mode):"")+
-                "\n"+e.Profile+" · "+e.Collection+"\n"+phases);
+            // One compact row per occurrence. Technical phases stay in the
+            // scheduler journal and the next-operation indicator above.
+            string status=e.Canceled?" · ANNULLATO":pending?" · YouTube in preparazione":"";
+            if(_schedule.Override?.Matches(e)==true)status+=" · OVERRIDE "+OverrideLabel(_schedule.Override.Mode);
+            if(!e.Canceled&&!pending&&ScheduleRules.Phases.Any(phase=>_schedule.Result(e,phase) is {Outcome:"failed" or "uncertain"}))
+                status+=" · Da verificare";
+            return new ScheduleRow(e.Id,e.Revision,LocalAt(e.StartAt,"dd/MM/yyyy HH:mm")+" – "+
+                LocalAt(e.EndAt,DateTimeOffset.FromUnixTimeSeconds(e.StartAt).ToLocalTime().Date==DateTimeOffset.FromUnixTimeSeconds(e.EndAt).ToLocalTime().Date?"HH:mm":"dd/MM/yyyy HH:mm")+
+                "  ·  "+e.Title+status);
         }).ToArray();
         if(ScheduleEventList.ItemsSource is not ScheduleRow[] previous||!previous.SequenceEqual(rows)){
             var selected=ScheduleEventList.SelectedItem as ScheduleRow;

@@ -11,9 +11,68 @@
         start_record:el('sw-start-record'),stop_record:el('sw-stop-record')
     };
     const operator=root.dataset.operator==='1';
+    const audioList=el('sw-audio-list'), audioRows=new Map();
+    let audioContext='';
+    const audioKey=input=>JSON.stringify([input.name,input.uuid,input.db,input.muted]);
+    const audioAction=action=>['mute_input','unmute_input','set_input_volume'].includes(action);
+    function audioAvailable(){
+        return available()&&data?.audio_allowed===true&&Array.isArray(data?.audio);
+    }
+    function audioControl(row){
+        const enabled=audioAvailable()&&data.audio.some(input=>audioKey(input)===row.key);
+        row.mute.disabled=row.slider.disabled=!enabled;
+        row.apply.disabled=!enabled||!Number.isFinite(Number(row.slider.value))||Math.abs(Number(row.slider.value)-row.input.db)<0.099;
+    }
+    function clearAudio(){
+        audioRows.clear();audioContext='';audioList.replaceChildren();
+    }
+    function renderAudio(d){
+        const inputList=Array.isArray(d.audio)?d.audio:[], ctx=d.switcher?.context;
+        badge('sw-audio-status',d.audio_allowed?'Disponibile':Array.isArray(d.audio)?'Consultazione':'Non disponibile',d.audio_allowed?'online':'stale');
+        el('sw-audio-reason').textContent=!Array.isArray(d.audio)?'Abilita il mixer remoto nell’agent aggiornato e attendi la sincronizzazione.':
+            !inputList.length?'Nessuna sorgente audio rilevata.':d.audio_allowed?'Modifica il fader e premi Applica, oppure usa Mute.':'Comandi sospesi: verifica consenso, stato OBS e palinsesto.';
+        const contextKey=JSON.stringify(ctx||null);
+        const keys=inputList.map(audioKey);
+        // Keep a draft fader while only the signal peaks change. Discard drafts when OBS
+        // changes its source identity, actual fader/mute or scene context.
+        if(contextKey!==audioContext||JSON.stringify(keys)!==JSON.stringify([...audioRows.values()].map(row=>row.key))){
+            clearAudio();audioContext=contextKey;
+            for(const input of inputList){
+                const row=document.createElement('div');row.className='switch-audio-row';
+                const head=document.createElement('div');head.className='switch-audio-head';
+                const title=document.createElement('strong');title.textContent=input.name;
+                const actual=document.createElement('span');actual.className='muted';actual.textContent='OBS: '+input.db.toFixed(1)+' dB';
+                head.append(title,actual);
+                const meter=document.createElement('meter');meter.min=-60;meter.max=0;meter.low=-18;meter.high=-6;meter.optimum=-12;
+                meter.className='switch-audio-meter';meter.setAttribute('aria-label','Picco audio '+input.name);
+                const level=document.createElement('small');level.className='switch-audio-level muted';
+                const track=document.createElement('div');track.className='switch-audio-track';track.append(meter,level);
+                const controls=document.createElement('div');controls.className='switch-audio-controls';
+                const slider=document.createElement('input');slider.type='range';slider.min='-100';slider.max='26';slider.step='0.1';slider.value=String(input.db);
+                slider.setAttribute('aria-label','Volume '+input.name);
+                const draft=document.createElement('span');draft.className='switch-audio-value';draft.textContent=input.db.toFixed(1)+' dB';
+                const apply=document.createElement('button');apply.type='button';apply.className='secondary';apply.textContent='Applica';
+                const mute=document.createElement('button');mute.type='button';mute.className=input.muted?'danger':'secondary';mute.textContent=input.muted?'MUTED · Riattiva':'Mute';
+                controls.append(slider,draft,apply,mute);row.append(head,track,controls);audioList.append(row);
+                const entry={key:audioKey(input),input,slider,apply,mute,meter,level};
+                audioRows.set(input.name,entry);
+                slider.addEventListener('input',()=>{draft.textContent=Number(slider.value).toFixed(1)+' dB';audioControl(entry);});
+                apply.addEventListener('click',()=>send('set_input_volume',input.name,ctx,null,{...input,value_db:Number(slider.value)}));
+                mute.addEventListener('click',()=>send(input.muted?'unmute_input':'mute_input',input.name,ctx,null,{...input,value_db:null}));
+            }
+        }
+        for(const input of inputList){
+            const row=audioRows.get(input.name);if(!row)continue;
+            const peak=typeof input.peak_db==='number'&&Number.isFinite(input.peak_db)?input.peak_db:null;
+            row.meter.hidden=peak===null;row.meter.value=peak===null?-60:Math.max(-60,Math.min(0,peak));
+            row.level.textContent=peak===null?'Picco —':peak<=-100?'Picco ≤ −100 dBFS':'Picco '+peak.toFixed(1)+' dBFS';
+            audioControl(row);
+        }
+    }
     let data=null, sending=false, reading=false, stopped=false, watch='', signature='', sourceSignature='', lastSuccess=0, generation=0;
     function badge(id, text, tone){const node=el(id);node.className='badge '+tone;node.textContent=text;}
     function disable(){
+        for(const row of audioRows.values())row.mute.disabled=row.slider.disabled=row.apply.disabled=true;
         scenes.querySelectorAll('button').forEach(b=>b.disabled=true);
         sources.querySelectorAll('button').forEach(b=>b.disabled=true);
         Object.values(outputButtons).forEach(b=>b.disabled=true);
@@ -42,6 +101,7 @@
         badge('sw-stream-state','—','stale');badge('sw-record-state','—','stale');
         badge('sw-source-status','Non disponibile','stale');
         el('sw-output-reason').textContent=message;el('sw-source-reason').textContent=message;
+        clearAudio();badge('sw-audio-status','Non disponibile','stale');el('sw-audio-reason').textContent=message;
         cancel.hidden=true;
     }
     function recent(){return operator&&!sending&&!stopped&&!!data&&!document.hidden&&Date.now()-lastSuccess<8000;}
@@ -56,6 +116,7 @@
         });
         Object.entries(outputButtons).forEach(([action,button])=>button.disabled=!outputAvailable(action));
         sources.querySelectorAll('button').forEach(b=>b.disabled=!yes||data?.source_allowed!==true);
+        for(const row of audioRows.values())audioControl(row);
         transition.disabled=!yes;
         apply.disabled=!yes||!transition.value||transition.value===c?.transition;
         take.disabled=!yes||!c?.studio||!c.preview||c.preview===c.program;
@@ -138,7 +199,7 @@
         el('sw-last-action').textContent=d.last?d.last.action+(d.last.target?' · '+d.last.target:''):'—';
         el('sw-last-status').textContent=d.last?.status||'Nessun comando registrato';
         el('sw-last-result').textContent=d.last?.result||'';
-        controls();
+        renderAudio(d);controls();
     }
     async function call(action,extra={},timeout=8000){
         const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeout);
@@ -161,9 +222,14 @@
         }catch(e){if(!stopped&&epoch===generation)clear('Connessione non disponibile');}
         finally{reading=false;if(epoch!==generation&&!sending&&!document.hidden)refresh();}
     }
-    async function send(action,target,context,item=null){
+    async function send(action,target,context,item=null,audio=null){
         const output=Object.prototype.hasOwnProperty.call(outputButtons,action);
+        const mixer=audioAction(action);
         function permitted(){
+            if(mixer)return audioAvailable()&&!!audio&&JSON.stringify(context)===JSON.stringify(data?.switcher?.context)&&
+                data.audio.some(input=>audioKey(input)===audioKey(audio))&&
+                (action==='set_input_volume'?Number.isFinite(audio.value_db)&&audio.value_db>=-100&&audio.value_db<=26&&Math.abs(audio.value_db-audio.db)>=0.099:
+                    audio.value_db===null&&audio.muted===(action==='unmute_input'));
             return output?outputAvailable(action):available()&&
                 JSON.stringify(context)===JSON.stringify(data?.switcher?.context)&&(!item||sourceAvailable(item));
         }
@@ -171,6 +237,9 @@
         if(output){
             const label=outputButtons[action].textContent;
             if(!window.confirm(label+' sulla regia '+root.dataset.label+'?'))return;
+        }else if(mixer){
+            const what=action==='set_input_volume'?'Impostare '+audio.value_db.toFixed(1)+' dB per':action==='mute_input'?'Silenziare':'Riattivare';
+            if(!window.confirm(what+' "'+target+'" sulla regia '+root.dataset.label+'? La modifica può avere effetto in onda.'))return;
         }else if(item){
             if(!window.confirm((action==='show_source'?'Mostrare':'Nascondere')+' "'+item.name+'" nella scena "'+item.scene+'"? La visibilità può cambiare il segnale in onda.'))return;
         }else if(action==='set_program'||action==='take'){
@@ -181,7 +250,7 @@
         if(!permitted())return;
         sending=true;generation++;disable();requestText.textContent='Richiesta in corso…';
         try{
-            const extra=output?{}:{target,context:JSON.stringify(context),...(item?{source_item:JSON.stringify(item)}:{})};
+            const extra=output?{}:{target,context:JSON.stringify(context),...(item?{source_item:JSON.stringify(item)}:{}),...(mixer?{audio_command:JSON.stringify({name:audio.name,uuid:audio.uuid,db:audio.db,muted:audio.muted,value_db:audio.value_db})}:{})};
             const result=await call(action,extra);
             watch=result.id;requestText.textContent=result.message;
         }catch(e){requestText.textContent=e.definitive?e.message:'Esito della richiesta non confermato. Controlla Program e lo storico; nessun reinvio automatico.';}

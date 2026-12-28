@@ -211,3 +211,18 @@ q("UPDATE sc_yt_jobs SET status='ready' WHERE event_id=?",[$other]);
 alRun(false,$clock+705);
 if(q('SELECT resolution FROM sc_alert_incidents WHERE id=?',[$ytIncident])->fetchColumn()!=='recovered'||count($sent)!==14)throw new RuntimeException('Future broadcast repair not seen outside event window');
 echo "PASS: bounded retry backoff and future YouTube error recovery\n";
+
+// 0.9.1: an indefinite extension survives beyond the old planned end (no SQL
+// JSON functions required). A corrupted override must not break the monitor.
+$oldId=randomToken(16);$times=scheduleTimes($clock-3*86400,60,10,1,1,2);
+q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+    array_merge([$oldId,$aid,'Diretta prolungata','HD','Messa'],array_values($times)));
+$override=['event_id'=>$oldId,'revision'=>1,'mode'=>'extend','at'=>$clock-3*86400+60,'until'=>0];
+q("INSERT INTO sc_override_state(agent_id,token,remote_enabled,current_json,synced_at) VALUES(?,?,1,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE current_json=VALUES(current_json)",[$aid,randomToken(16),json_encode($override,JSON_THROW_ON_ERROR)]);
+$signals=alSignals(alSettings(),$clock+706);
+if(!isset($signals[alKey('stream_interrupted',$aid,$oldId,1)]))throw new RuntimeException('Extended event lost beyond planned window');
+q('UPDATE sc_override_state SET current_json=? WHERE agent_id=?',['{broken',$aid]);
+$signals=alSignals(alSettings(),$clock+707);
+if(isset($signals[alKey('stream_interrupted',$aid,$oldId,1)]))throw new RuntimeException('Invalid override included in old events');
+q('UPDATE sc_override_state SET current_json=NULL WHERE agent_id=?',[$aid]);
+echo "PASS: validated override IDs preserve extended monitoring without SQL JSON dependency\n";

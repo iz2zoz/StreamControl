@@ -23,7 +23,7 @@ internal sealed record ObsSwitchState(
     [property:JsonPropertyName("items")] ObsSceneItem[]? Items=null);
 internal static class ObsSwitching
 {
-    internal static bool IsAction(string? action)=>action is "set_preview" or "set_program" or "take" or "set_transition" or "show_source" or "hide_source";
+    internal static bool IsAction(string? action)=>action is "set_preview" or "set_program" or "take" or "set_transition" or "show_source" or "hide_source"||ObsAudio.IsAction(action);
     internal static bool IsSource(string? action)=>action is "show_source" or "hide_source";
     internal static bool SourceTargetValid(ObsSceneItem? item)=>item is not null&&item.Id>=0&&ObsCatalog.ValidName(item.Scene)&&ObsCatalog.ValidName(item.Name);
     private static string[] Names(JsonElement value,string array,string field,int limit,params string?[] preferred)

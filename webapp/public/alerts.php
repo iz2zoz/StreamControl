@@ -18,7 +18,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         audit('user:'.$actor['id'],'alerts.manual_scan');$db->commit();
         $r=alRun(false);$_SESSION['alert_notice']='Controllo completato: '.$r['opened'].' nuovi allarmi, '.$r['closed'].' chiusi, '.$r['sent'].' notifiche accettate.';
         redirect('alerts.php');
-    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$error=$e instanceof DomainException?$e->getMessage():'Controllo non riuscito; verificare il log PHP.';if(!($e instanceof DomainException))error_log('StreamControl alerts: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());}
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$error=$e instanceof DomainException?$e->getMessage():'Controllo non riuscito. Riferimento diagnostico: '.alDiagnostic($e).'. Comunica questo codice per l’assistenza.';}
 }elseif($_SERVER['REQUEST_METHOD']!=='GET'){http_response_code(405);exit;}
 $summary=alSummary(time());
 $agents=q('SELECT id,label FROM sc_agents ORDER BY label,id')->fetchAll();$byId=array_column($agents,null,'id');
@@ -42,7 +42,7 @@ pageStart('Allarmi',true);
 <div class="panel metric"><span class="badge <?= $summary['late']?'offline':($summary['last_cron']?'online':'waiting') ?>">Cron <?= $summary['late']?'in ritardo':($summary['last_cron']?'attivo':'in attesa') ?></span><span><?= $summary['last_cron']?e(scheduleDate((int)$summary['last_cron'])):'Nessun passaggio automatico' ?></span></div>
 <div class="panel metric"><span class="badge waiting">Ultimo controllo</span><span><?= $summary['last_scan']?e(scheduleDate((int)$summary['last_scan'])):'Mai eseguito' ?></span></div>
 </div>
-<?php if($summary['late']): ?><p class="notice error">Il cron non ha effettuato un controllo entro l'intervallo previsto. Il cron fermo non può notificare il proprio guasto: usa il watchdog indipendente oppure un controllo manuale. Verifica il pannello hosting.</p><?php endif; ?>
+<?php if($summary['late']): ?><p class="notice error">Il cron non ha effettuato un controllo entro l'intervallo previsto. Il cron fermo non può notificare il proprio guasto: usa il watchdog indipendente oppure un controllo manuale. Verifica il pannello hosting e l’intervallo atteso in Configura notifiche. Il controllo manuale e il watchdog non aggiornano l’ora del cron principale.</p><?php endif; ?>
 <section class="panel"><div class="section-head setup-section-head"><div><h2>Incidenti</h2><p>Le segnalazioni si basano sui campioni OBS e sugli esiti registrati, non sulla verifica della riproduzione dal sito YouTube.</p></div>
 <?php if(isAdmin($user)): ?><form method="post" class="setup-actions"><?= csrfField() ?><button name="action" value="scan" data-confirm="Eseguire ora un controllo e inviare le notifiche abilitate?">Controlla ora</button></form><?php endif; ?></div>
 <form method="get" class="schedule-actions alerts-select"><label>Regia<select name="regia"><option value="all" <?= $selected==='all'?'selected':'' ?>>Tutte</option><option value="system" <?= $selected==='system'?'selected':'' ?>>Sistema</option><?php foreach($agents as $a): ?><option value="<?= e($a['id']) ?>" <?= $selected===$a['id']?'selected':'' ?>><?= e($a['label']) ?></option><?php endforeach; ?></select></label>

@@ -15,7 +15,8 @@ internal sealed record ObsCommand(
     [property:JsonPropertyName("target")] string? Target=null,
     [property:JsonPropertyName("switch_context")] ObsSwitchContext? SwitchContext=null,
     [property:JsonPropertyName("switch_expires_at")] long SwitchExpiresAt=0,
-    [property:JsonPropertyName("source_item")] ObsSceneItem? SourceItem=null);
+    [property:JsonPropertyName("source_item")] ObsSceneItem? SourceItem=null,
+    [property:JsonPropertyName("audio_command")] ObsAudioCommand? AudioCommand=null);
 internal sealed record ObsCommandResult(
     [property:JsonPropertyName("id")] string Id,
     [property:JsonPropertyName("outcome")] string Outcome,
@@ -95,7 +96,7 @@ internal static partial class ObsController
         }catch{/* Stats optional. */}
         return basic with {Details=details};
     }
-    internal static async Task<ObsSnapshot> ProbeAsync(ObsSettings settings,CancellationToken ct,bool includeDetails=false)
+    internal static async Task<ObsSnapshot> ProbeAsync(ObsSettings settings,CancellationToken ct,bool includeDetails=false,bool includeAudio=false)
     {
         if(!settings.IsConfigured)return new("unconfigured");
         Process? process;
@@ -106,6 +107,24 @@ internal static partial class ObsController
             try{
                 using var ws=await ObsProtocol.ConnectAsync(settings.Port,settings.Password,timeout.Token);
                 var snapshot=await ReadAsync(settings,ws,timeout.Token,includeDetails,process.Id);
+                if(includeAudio&&settings.RemoteEnabled&&settings.RemoteSwitchEnabled&&settings.RemoteAudioEnabled&&snapshot.Details is {Switcher:{Stable:true}} details){
+                    // Separate, optional, bounded work: even a meter timeout preserves basic OBS status.
+                    using var audioTimeout=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                    audioTimeout.CancelAfter(TimeSpan.FromMilliseconds(1800));
+                    var audioCt=audioTimeout.Token;
+                    try{
+                        var audio=await ObsAudio.ReadAsync(ws,details.Switcher.Context.Collection,audioCt);
+                        if(audio is not null){
+                            try{
+                                using var meter=await ObsProtocol.ConnectAsync(settings.Port,settings.Password,audioCt,true);
+                                var peaks=await meter.SamplePeaksAsync(audioCt);
+                                audio=audio.Select(x=>x with {PeakDb=peaks.TryGetValue(x.Name,out var peak)?Math.Round(peak,1):null}).ToArray();
+                            }catch{/* Missing meters are not silence. */}
+                            var collection=ObsCatalog.ReadName(await ws.RequestAsync("GetSceneCollectionList",audioCt),"currentSceneCollectionName");
+                            if(collection==details.Switcher.Context.Collection)snapshot=snapshot with {Details=details with {Audio=audio}};
+                        }
+                    }catch{/* Mixer unavailable; preserve encoder telemetry. */}
+                }
                 if(process.HasExited)return new("closed",RemoteEnabled:settings.RemoteEnabled);
                 return snapshot;
             }catch{return new("unreachable",RemoteEnabled:settings.RemoteEnabled);}

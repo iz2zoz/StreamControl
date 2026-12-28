@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/../webapp/private/schedule.php';
 require __DIR__.'/../webapp/private/youtube.php';
-require __DIR__.'/../webapp/private/alerts_rules.php';
+require __DIR__.'/../webapp/private/alerts.php';
 function alCheck(bool $ok,string $label): void {if(!$ok)throw new RuntimeException($label);echo "PASS: $label\n";}
 function signal(array $list,string $kind): array {return array_column($list,null,'kind')[$kind];}
 $t=1800000000;
@@ -51,3 +51,17 @@ $settings=['created_at'=>$t-1000,'last_cron'=>$t-720,'cron_minutes'=>10];
 alCheck(!alCronLate($settings,$t)&&alCronLate($settings,$t+1),'cron expected frequency plus grace');
 alCheck(alValidAddress('streamcontrol@example.invalid')&&!alValidAddress("a@example.invalid\r\nBcc: other@example.invalid")&&!alValidAddress('a@example.invalid,b@example.invalid'),'mail headers restricted to one safe address');
 alCheck(alValidToken('123456789:'.str_repeat('a',30))&&!alValidToken('https://example.invalid')&&alValidChat('-1001234567890')&&!alValidChat('x&foo=abc'),'Telegram token and destination allowlist');
+
+// The administrator gets a useful reference without exception messages or data.
+$pdo=new PDOException('sensitive password and SELECT private_data');
+$pdo->errorInfo=['42S22',1054,'sensitive column and host'];
+try{alStage('signals',static fn()=>alStage('read_events',static function()use($pdo){throw $pdo;}));throw new RuntimeException('Expected scan error');}
+catch(AlertScanException $e){
+    alCheck($e->diagnostic==='AL-read_events · DB 42S22 / 1054'&&!str_contains($e->getMessage(),'sensitive'),'safe nested stage and SQLSTATE');
+}
+$bad=new AlertScanException('settings',new TypeError('secret'));
+alCheck($bad->diagnostic==='AL-settings · TYPE'&&!str_contains($bad->getMessage(),'secret'),'non-DB failure reference');
+try{alStage('lock',static function(){throw new DomainException('Monitoraggio già in corso.');});throw new RuntimeException('Expected domain error');}
+catch(DomainException $e){alCheck($e->getMessage()==='Monitoraggio già in corso.','known concurrency message preserved');}
+alCheck(alCronLate(['created_at'=>$t-1921,'last_cron'=>null,'cron_minutes'=>30],$t)&&
+    !alCronLate(['created_at'=>$t-1920,'last_cron'=>null,'cron_minutes'=>30],$t),'30 minute cron and grace period');

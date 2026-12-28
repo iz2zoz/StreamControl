@@ -66,7 +66,7 @@ Documentazione ufficiale:
 ## Worker: esecuzione indipendente dal browser
 
 La dashboard ha il pulsante **Esegui ora (1 evento)**, utile per il collaudo.
-In produzione serve un cron reale ogni 1–10 minuti (Aruba Linux Basic: ogni 10 minuti). L'effettiva disponibilità
+Per la creazione e associazione tempestiva delle dirette, raccomandiamo un cron reale ogni 1–10 minuti. Se il pannello Aruba impone un minimo di 30 minuti, configura il cron HTTPS esterno per passaggi più frequenti e imposta l’intervallo atteso effettivo nel centro allarmi. L'effettiva disponibilità
 del cron CLI dipende dal piano di hosting; verifica nel tuo pannello Aruba.
 
 Se hai un cron PHP CLI, indica il file (sostituisci il percorso assoluto):

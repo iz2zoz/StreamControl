@@ -53,6 +53,19 @@ if(!ObsSwitching.Allowed(off,"set_program","RVM",off.Context)||ObsSwitching.Allo
 var afterSwitch=sw with {Context=sw.Context with {Program="RVM",Preview="Camera"}};
 if(!ObsSwitching.Reached(afterSwitch,"take","RVM",sw.Context)||ObsSwitching.Reached(afterSwitch with {Stable=false},"take","RVM",sw.Context)||
    ObsSwitching.Reached(sw,"take","RVM",sw.Context))throw new Exception("Verified Program guard mismatch.");
+const string MicUuid="11111111-2222-3333-4444-555555555555";
+var mic=new ObsAudioInput("Mic",MicUuid,-12.5,false);
+var mute=new ObsAudioCommand("Mic",MicUuid,-12.5,false);
+var gain=mute with {ValueDb=-6};
+if(!ObsAudio.Valid(mute,"mute_input","Mic")||!ObsAudio.Valid(gain,"set_input_volume","Mic")||
+   ObsAudio.Valid(mute,"unmute_input","Mic")||ObsAudio.Valid(gain with {ValueDb=27},"set_input_volume","Mic")||
+   !ObsAudio.Matches(mic,mute)||ObsAudio.Matches(mic with {Uuid=null},mute)||ObsAudio.Matches(mic with {Db=-3},mute)||
+   !ObsAudio.Reached(mic with {Muted=true},mute,"mute_input")||!ObsAudio.Reached(mic with {Db=-6},gain,"set_input_volume"))
+    throw new Exception("Audio identity/desired-state guard mismatch.");
+using var meters=JsonDocument.Parse("""{"op":5,"d":{"eventType":"InputVolumeMeters","eventData":{"inputs":[{"inputName":"Mic","inputLevelsMul":[[0.01,0.1,1],[0.2,0.5,1]]},{"inputName":"Silent","inputLevelsMul":[[0,0,0]]}]}}}""");
+var peaks=new Dictionary<string,double>();
+ObsAudio.AddPeaks(meters.RootElement,peaks);
+if(Math.Abs(peaks["Mic"]+6.0206)>0.001||peaks["Silent"]!=-100||peaks.ContainsKey("Missing"))throw new Exception("Channel peak conversion mismatch.");
 var builder=WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 var app=builder.Build();
@@ -135,6 +148,16 @@ app.Run(async context=>{
         itemArgs.GetProperty("sceneItemId").GetInt32()!=7||itemArgs.GetProperty("sceneItemEnabled").GetBoolean())
         throw new Exception("Explicit visibility RPC mismatch.");
     await Send(ws,new {op=7,d=new {requestType="SetSceneItemEnabled",requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100}}},cancel.Token);
+    foreach(var type in new[]{"GetInputVolume","GetInputMute","SetInputVolume","SetInputMute"}){
+        d=(await Receive(ws,cancel.Token)).GetProperty("d");
+        var audioArgs=d.GetProperty("requestData");
+        if(d.GetProperty("requestType").GetString()!=type||audioArgs.GetProperty("inputUuid").GetString()!=MicUuid)
+            throw new Exception("Audio identity RPC mismatch.");
+        if(type=="SetInputVolume"&&audioArgs.GetProperty("inputVolumeDb").GetDouble()!=-6||
+           type=="SetInputMute"&&!audioArgs.GetProperty("inputMuted").GetBoolean())throw new Exception("Audio absolute value mismatch.");
+        object response=type switch {"GetInputVolume"=>new {inputVolumeDb=-12.5},"GetInputMute"=>new {inputMuted=false},_=>new {verified=true}};
+        await Send(ws,new {op=7,d=new {requestType=type,requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100},responseData=response}},cancel.Token);
+    }
     var next=await Receive(ws,cancel.Token);
     await Send(ws,new {op=7,d=new {requestType="StartStream",requestId="wrong-id",requestStatus=new {result=true,code=100}}},cancel.Token);
 });
@@ -176,7 +199,13 @@ try{
     var listed=await ObsSwitching.ReadItemsAsync(client,"Camera",cancel.Token);
     if(listed is null||!listed.SequenceEqual(items))throw new Exception("Scene items response mismatch.");
     await client.RequestAsync("SetSceneItemEnabled",cancel.Token,"Camera",7,false);
+    var observedAudio=await ObsAudio.ReadInputAsync(client,"Mic",MicUuid,cancel.Token);
+    if(observedAudio!=mic)throw new Exception("Audio state RPC mismatch.");
+    try{await client.RequestAsync("SetInputVolume",cancel.Token,"Mic",volumeDb:double.NaN);throw new Exception("Invalid gain accepted");}
+    catch(ArgumentException){}
+    await client.RequestAsync("SetInputVolume",cancel.Token,"Mic",inputUuid:MicUuid,volumeDb:-6);
+    await client.RequestAsync("SetInputMute",cancel.Token,"Mic",inputUuid:MicUuid,muted:true);
     try{await client.RequestAsync("StartStream",cancel.Token);throw new Exception("Unexpected mismatched response accepted");}
     catch(InvalidDataException){}
-    Console.WriteLine("PASS: OBS auth, WebSocket handshake, status, catalog selection, allowlist, response correlation, telemetry deltas and guarded switch-state RPCs, recording and scene item visibility");
+    Console.WriteLine("PASS: OBS auth, WebSocket handshake, status, catalog selection, allowlist, response correlation, telemetry deltas and guarded switch-state RPCs, recording, scene item visibility, audio fader/mute and peak conversion");
 }finally{await app.StopAsync(CancellationToken.None);await app.DisposeAsync();}

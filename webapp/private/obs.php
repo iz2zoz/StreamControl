@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const OBS_ACTIONS=['open'=>'Apri OBS','close'=>'Chiudi OBS','start_stream'=>'Avvia streaming','stop_stream'=>'Termina streaming','start_record'=>'Avvia registrazione','stop_record'=>'Termina registrazione','set_profile'=>'Cambia profilo','set_collection'=>'Cambia raccolta scene','set_preview'=>'Scena in Preview','set_program'=>'Scena in Program','take'=>'TAKE · transizione','set_transition'=>'Cambia transizione','show_source'=>'Mostra sorgente','hide_source'=>'Nascondi sorgente'];
+const OBS_ACTIONS=['open'=>'Apri OBS','close'=>'Chiudi OBS','start_stream'=>'Avvia streaming','stop_stream'=>'Termina streaming','start_record'=>'Avvia registrazione','stop_record'=>'Termina registrazione','set_profile'=>'Cambia profilo','set_collection'=>'Cambia raccolta scene','set_preview'=>'Scena in Preview','set_program'=>'Scena in Program','take'=>'TAKE · transizione','set_transition'=>'Cambia transizione','show_source'=>'Mostra sorgente','hide_source'=>'Nascondi sorgente','mute_input'=>'Mute audio','unmute_input'=>'Riattiva audio','set_input_volume'=>'Modifica volume audio'];
 const OBS_STATES=['unconfigured'=>'Non configurato','closed'=>'Chiuso','ready'=>'Pronto','streaming'=>'In streaming','reconnecting'=>'Riconnessione','unreachable'=>'Aperto / WebSocket non raggiungibile','blocked'=>'Controllo non disponibile','busy'=>'Operazione in corso'];
 const OBS_OUTCOMES=['success'=>'Completato','rejected'=>'Rifiutato','uncertain'=>'Esito da verificare','canceled'=>'Annullato'];
 const OBS_RESULTS=['verified'=>'Stato richiesto verificato','already'=>'Stato già raggiunto','not_allowed'=>'Condizioni di sicurezza non soddisfatte','connection'=>'OBS WebSocket non disponibile','timeout'=>'Tempo scaduto; verifica OBS','error'=>'Errore locale, verifica OBS','disabled'=>'Controllo remoto disattivato','changed'=>'Stato o autorizzazioni cambiati','canceled'=>'Annullato prima dell’invio'];
@@ -23,7 +23,44 @@ function obsNameValid($name): bool {
 }
 function obsOutputAction(string $action): bool {return in_array($action,['start_stream','stop_stream','start_record','stop_record'],true);}
 function obsSourceAction(string $action): bool {return in_array($action,['show_source','hide_source'],true);}
-function obsSwitchAction(string $action): bool {return obsSourceAction($action)||in_array($action,['set_preview','set_program','take','set_transition'],true);}
+function obsAudioAction(string $action): bool {return in_array($action,['mute_input','unmute_input','set_input_volume'],true);}
+function obsAudioDb($v): bool {return (is_int($v)||is_float($v))&&is_finite((float)$v)&&$v>=-100&&$v<=26;}
+function obsAudioInput($raw): ?array {
+    if(!is_array($raw)||!obsNameValid($raw['name']??null)||!obsAudioDb($raw['db']??null)||!is_bool($raw['muted']??null))return null;
+    $uuid=$raw['uuid']??null;
+    if($uuid!==null&&(!is_string($uuid)||!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD',$uuid)))return null;
+    return ['name'=>$raw['name'],'uuid'=>$uuid,'db'=>(float)$raw['db'],'muted'=>$raw['muted']];
+}
+function obsAudioCommand($raw): ?array {
+    $out=obsAudioInput($raw);if(!$out)return null;
+    $value=$raw['value_db']??null;if($value!==null&&!obsAudioDb($value))return null;
+    $out['value_db']=$value===null?null:(float)$value;return $out;
+}
+function obsAudioNormalize($raw): ?array {
+    if(!is_array($raw)||!array_is_list($raw)||count($raw)>32)return null;
+    $result=[];$seen=[];
+    foreach($raw as $v){
+        $input=obsAudioInput($v);if(!$input||isset($seen[$input['name']]))return null;
+        $peak=$v['peak_db']??null;if($peak!==null&&!obsAudioDb($peak))return null;
+        $seen[$input['name']]=true;$input['peak_db']=$peak===null?null:(float)$peak;$result[]=$input;
+    }
+    return $result;
+}
+function obsAudioAllowed(?array $details,string $action,string $target,?array $command): bool {
+    if(empty($details['audio_enabled'])||!$command||$command['name']!==$target)return false;
+    $expected=obsAudioInput($command);if(!$expected)return false;
+    $found=false;foreach($details['audio']??[] as $input)
+        if(obsAudioInput($input)===$expected){$found=true;break;}
+    if(!$found)return false;
+    $value=$command['value_db']??null;
+    return match($action){
+        'mute_input'=>$value===null&&!$expected['muted'],
+        'unmute_input'=>$value===null&&$expected['muted'],
+        'set_input_volume'=>obsAudioDb($value)&&abs($value-$expected['db'])>=0.099,
+        default=>false
+    };
+}
+function obsSwitchAction(string $action): bool {return obsAudioAction($action)||obsSourceAction($action)||in_array($action,['set_preview','set_program','take','set_transition'],true);}
 function obsSceneItem($raw): ?array {
     if(!is_array($raw)||!obsNameValid($raw['scene']??null)||!obsNameValid($raw['name']??null)||
        !is_int($raw['id']??null)||$raw['id']<0||$raw['id']>2147483647||!is_bool($raw['enabled']??null))return null;
@@ -63,11 +100,13 @@ function obsSwitchNormalize($raw): ?array {
     return $out;
 }
 // A switch command expires more quickly than encoder lifecycle commands.
-function obsSwitchAllowed(array $snapshot,?array $details,string $action,?string $target,?array $context,?array $item=null): bool {
+function obsSwitchAllowed(array $snapshot,?array $details,string $action,?string $target,?array $context,?array $item=null,?array $audio=null): bool {
     if(!in_array($snapshot['state'],['ready','streaming'],true)||empty($snapshot['remote_enabled'])||
        empty($details['switch_enabled'])||!obsNameValid($target)||$context===null)return false;
     $sw=$details['switcher']??null;
     if(!$sw||!$sw['stable']||$sw['context']!==$context)return false;
+    if(obsAudioAction($action))return $item===null&&obsAudioAllowed($details,$action,$target,$audio);
+    if($audio!==null)return false;
     if(obsSourceAction($action)){
         return !empty($details['source_enabled'])&&$item!==null&&$target===$item['name']&&
             $item['enabled']!==($action==='show_source')&&in_array($item,$sw['items']??[],true);
@@ -96,6 +135,12 @@ function obsDetailsNormalize($raw): ?array {
     if($switcher!==null&&$d['switcher']===null)return null;
     if($d['switcher']===null)$d['switch_enabled']=false;
     if(!$d['switch_enabled']||($d['switcher']['items']??null)===null)$d['source_enabled']=false;
+    $audioEnabled=$raw['audio_enabled']??false;
+    if(!is_bool($audioEnabled))return null;
+    $rawAudio=$raw['audio']??null;$d['audio']=$rawAudio===null?null:obsAudioNormalize($rawAudio);
+    if($rawAudio!==null&&$d['audio']===null)return null;
+    $d['audio_enabled']=$audioEnabled&&$d['switch_enabled']&&$d['audio']!==null;
+    if($d['switcher']===null)$d['audio']=null;
     foreach(['profile','collection','nic'] as $name){
         $v=$raw[$name]??null;
         if($v!==null&&!obsNameValid($v))return null;
@@ -152,10 +197,10 @@ function obsHealth(string $state,?array $details): array {
 function obsFresh(?array $s): bool {
     return $s!==null && !empty($s['updated_at']) && strtotime($s['updated_at'].' UTC')>=time()-35;
 }
-function obsAllowed(array $s,string $action,?array $details=null,?string $target=null,?array $context=null,?array $item=null): bool {
+function obsAllowed(array $s,string $action,?array $details=null,?string $target=null,?array $context=null,?array $item=null,?array $audio=null): bool {
     if(empty($s['remote_enabled']))return false;
-    if(obsSwitchAction($action))return obsSwitchAllowed($s,$details,$action,$target,$context,$item);
-    if($context!==null||$item!==null)return false;
+    if(obsSwitchAction($action))return obsSwitchAllowed($s,$details,$action,$target,$context,$item,$audio);
+    if($context!==null||$item!==null||$audio!==null)return false;
     if(obsSelection($action))return $s['state']==='ready'&&(bool)$s['safe_to_close']&&!(bool)$s['recording']
         && !empty($details['selection_enabled'])&&obsNameValid($target)&&in_array($target,$details[$action==='set_profile'?'profiles':'collections']??[],true);
     if($target!==null)return false;
@@ -199,8 +244,8 @@ function obsHeartbeat(string $id,array $snapshot,?array $result,?array $details=
        [$id,$snapshot['state'],(int)$snapshot['recording'],(int)$snapshot['safe_to_close'],(int)$snapshot['remote_enabled']]);
     // Cross-check optional fields against the observed state; network is independent from OBS.
     if($details!==null){
-        if(!$snapshot['remote_enabled']){$details['selection_enabled']=false;$details['switch_enabled']=false;$details['source_enabled']=false;$details['output_control']=false;$details['record_enabled']=false;}
-        if(!in_array($snapshot['state'],['ready','streaming'],true)){$details['switch_enabled']=false;$details['source_enabled']=false;}
+        if(!$snapshot['remote_enabled']){$details['selection_enabled']=false;$details['switch_enabled']=false;$details['source_enabled']=false;$details['output_control']=false;$details['record_enabled']=false;$details['audio_enabled']=false;$details['audio']=null;}
+        if(!in_array($snapshot['state'],['ready','streaming'],true)){$details['switch_enabled']=false;$details['source_enabled']=false;$details['audio_enabled']=false;$details['audio']=null;}
         if(!in_array($snapshot['state'],['ready','streaming','reconnecting'],true)){
             $details['switcher']=null;$details['output_control']=false;
             $details['profile']=$details['collection']=null;$details['profiles']=$details['collections']=[];
@@ -222,12 +267,14 @@ function obsHeartbeat(string $id,array $snapshot,?array $result,?array $details=
     if(!$c)return null;
     $targetRow=q('SELECT target_name FROM sc_obs_command_targets WHERE command_id=?',[$c['id']])->fetch();
     $target=$targetRow?$targetRow['target_name']:null;
-    $context=null;$item=null;
+    $context=null;$item=null;$audio=null;
     if(obsSwitchAction($c['action'])){
         $payload=q('SELECT payload FROM sc_obs_switch_context WHERE command_id=?',[$c['id']])->fetchColumn();
         if(is_string($payload)){
             $data=json_decode($payload,true,8);
-            if(obsSourceAction($c['action'])){
+            if(obsAudioAction($c['action'])){
+                $context=obsSwitchContext($data['context']??null);$audio=obsAudioCommand($data['audio']??null);
+            }elseif(obsSourceAction($c['action'])){
                 $context=obsSwitchContext($data['context']??null);$item=obsSceneItem($data['item']??null);
             }else $context=obsSwitchContext($data);
         }
@@ -235,11 +282,11 @@ function obsHeartbeat(string $id,array $snapshot,?array $result,?array $details=
     $shortOutput=obsOutputAction($c['action'])&&strtotime($c['expires_at'].' UTC')-strtotime($c['created_at'].' UTC')<=15;
     $actor=q('SELECT role,enabled,reset_required,auth_version FROM sc_users WHERE id=?',[$c['actor_id']])->fetch();
     if(!$actor || !$actor['enabled'] || $actor['reset_required'] || !in_array($actor['role'],['admin','operator'],true)
-         || (string)$actor['auth_version']!==(string)$c['actor_version'] || ($shortOutput&&($details['output_control']??null)!==true) || !obsAllowed($snapshot,$c['action'],$details,$target,$context,$item)){
+         || (string)$actor['auth_version']!==(string)$c['actor_version'] || ($shortOutput&&($details['output_control']??null)!==true) || !obsAllowed($snapshot,$c['action'],$details,$target,$context,$item,$audio)){
         q("UPDATE sc_obs_commands SET outcome='canceled',result_code='changed',finished_at=UTC_TIMESTAMP() WHERE id=?",[$c['id']]);
         audit('agent:'.$id,'obs.canceled',$c['id']);return null;
     }
     q("UPDATE sc_obs_commands SET dispatched_at=UTC_TIMESTAMP() WHERE id=?",[$c['id']]);
     audit('agent:'.$id,'obs.dispatched',$c['id']);
-    $command=['id'=>$c['id'],'action'=>$c['action']];if($target!==null)$command['target']=$target;if($context!==null){$command['switch_context']=$context;$command['switch_expires_at']=strtotime($c['expires_at'].' UTC');}if($item!==null)$command['source_item']=$item;if($shortOutput)$command['switch_expires_at']=strtotime($c['expires_at'].' UTC');return $command;
+    $command=['id'=>$c['id'],'action'=>$c['action']];if($target!==null)$command['target']=$target;if($context!==null){$command['switch_context']=$context;$command['switch_expires_at']=strtotime($c['expires_at'].' UTC');}if($item!==null)$command['source_item']=$item;if($audio!==null)$command['audio_command']=$audio;if($shortOutput)$command['switch_expires_at']=strtotime($c['expires_at'].' UTC');return $command;
 }

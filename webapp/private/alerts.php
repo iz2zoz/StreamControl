@@ -1,6 +1,39 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/alerts_rules.php';
+// Safe diagnostic references, usable even when the hosting PHP log is unavailable.
+// Exception messages, SQL statements, request data, credentials and absolute paths
+// are deliberately excluded from both the page and worker responses.
+final class AlertScanException extends RuntimeException {
+    public readonly string $diagnostic;
+    public function __construct(string $stage,Throwable $cause){
+        if(!preg_match('/^[a-z_]{1,32}$/D',$stage))$stage='unknown';
+        $code='PHP';
+        if($cause instanceof PDOException){
+            $info=$cause->errorInfo??[];
+            $state=(string)($info[0]??$cause->getCode());
+            $number=(string)($info[1]??'');
+            $code='DB';
+            if(preg_match('/^[0-9A-Z]{5}$/D',$state))$code.=' '.$state;
+            if(preg_match('/^[0-9]{1,6}$/D',$number))$code.=' / '.$number;
+        }elseif($cause instanceof TypeError)$code='TYPE';
+        elseif($cause instanceof Error)$code='RUNTIME';
+        $this->diagnostic='AL-'.$stage.' · '.$code;
+        parent::__construct('Controllo allarmi non riuscito ('.$this->diagnostic.').',0,$cause);
+    }
+}
+function alStage(string $stage,callable $fn): mixed {
+    try{return $fn();}
+    catch(AlertScanException|DomainException $e){throw $e;}
+    catch(Throwable $e){throw new AlertScanException($stage,$e);}
+}
+function alDiagnostic(Throwable $e,string $fallback='manual'): string {
+    $safe=$e instanceof AlertScanException?$e:new AlertScanException($fallback,$e);
+    $cause=$safe->getPrevious()??$e;
+    error_log('StreamControl alerts: '.$safe->diagnostic.' at '.basename($cause->getFile()).':'.$cause->getLine());
+    return $safe->diagnostic;
+}
+
 function ensureAlertsSchema(): void {
     global $db;
     $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_alert_settings','sc_alert_rules','sc_alert_incidents','sc_alert_outbox')")->fetchColumn();
@@ -21,10 +54,11 @@ function alChannelEnabled(array $settings,string $channel): bool {
 }
 function alSignals(array $settings,int $now,bool $cron=false): array {
     $signals=[];$agents=[];$overrides=[];
-    foreach(q("SELECT a.id,a.label,UNIX_TIMESTAMP(a.created_at) created_epoch,UNIX_TIMESTAMP(a.last_seen) last_seen_epoch,
+    $agentRows=alStage('read_agents',static fn()=>q("SELECT a.id,a.label,UNIX_TIMESTAMP(a.created_at) created_epoch,UNIX_TIMESTAMP(a.last_seen) last_seen_epoch,
         o.state obs_state,UNIX_TIMESTAMP(o.updated_at) obs_epoch,d.payload,UNIX_TIMESTAMP(d.updated_at) details_epoch,
         ov.current_json FROM sc_agents a LEFT JOIN sc_obs_status o ON o.agent_id=a.id LEFT JOIN sc_obs_details d ON d.agent_id=a.id
-        LEFT JOIN sc_override_state ov ON ov.agent_id=a.id WHERE a.revoked_at IS NULL")->fetchAll() as $a){
+        LEFT JOIN sc_override_state ov ON ov.agent_id=a.id WHERE a.revoked_at IS NULL")->fetchAll());
+    foreach($agentRows as $a){
         $a['details']=is_string($a['payload'])?obsDetailsNormalize(json_decode($a['payload'],true)):null;
         $agents[$a['id']]=$a;$overrides[$a['id']]=overrideDecode($a['current_json']);
         foreach(alAgentSignals($a,$now) as $s)$signals[$s['key']]=$s;
@@ -32,18 +66,23 @@ function alSignals(array $settings,int $now,bool $cron=false): array {
     // Inspect current/recent occurrences, plus future YouTube errors and active overrides.
     // An upgrade never opens alarms for events already ended before monitoring was installed.
     $floor=max((int)$settings['created_at'],$now-86400);
-    $events=q("SELECT e.*,j.status yt_status,j.remote_status yt_remote_status,ai.event_id alert_tracked,p.outcome prepare_outcome,p.code prepare_code,
+    // Resolve the validated override IDs in PHP. Avoid JSON functions and
+    // mixed ascii/utf8mb4 comparisons in SQL on shared-hosting databases.
+    $overrideIds=[];
+    foreach($overrides as $o)if($o!==null)$overrideIds[$o['event_id']]=$o['event_id'];
+    $extra=$overrideIds?' OR e.id IN ('.implode(',',array_fill(0,count($overrideIds),'?')).')':'';
+    $parameters=array_merge([$now,$floor,$floor,$floor],array_values($overrideIds));
+    $events=alStage('read_events',static fn()=>q("SELECT e.*,j.status yt_status,j.remote_status yt_remote_status,ai.event_id alert_tracked,p.outcome prepare_outcome,p.code prepare_code,
         s.outcome start_outcome,s.code start_code,s.observed_at start_observed,z.outcome stop_outcome
         FROM sc_schedule_events e JOIN sc_agents a ON a.id=e.agent_id AND a.revoked_at IS NULL
         LEFT JOIN sc_yt_jobs j ON j.event_id=e.id
-        LEFT JOIN sc_override_state ov ON ov.agent_id=e.agent_id
         LEFT JOIN (SELECT DISTINCT event_id FROM sc_alert_incidents WHERE active_key IS NOT NULL AND event_id IS NOT NULL) ai ON ai.event_id=e.id
         LEFT JOIN sc_schedule_results p ON p.event_id=e.id AND p.revision=e.revision AND p.phase='prepare'
         LEFT JOIN sc_schedule_results s ON s.event_id=e.id AND s.revision=e.revision AND s.phase='start'
         LEFT JOIN sc_schedule_results z ON z.event_id=e.id AND z.revision=e.revision AND z.phase='stop'
-        WHERE e.canceled=0 AND ((e.prepare_at<=? AND e.close_at>=?) OR (e.close_at>=? AND (j.status IN ('error','uncertain') OR (j.status='ready' AND j.remote_status IN ('complete','missing','revoked')))) OR (e.close_at>=? AND ai.event_id IS NOT NULL) OR (ov.current_json IS NOT NULL AND (CASE WHEN JSON_VALID(ov.current_json) THEN JSON_UNQUOTE(JSON_EXTRACT(ov.current_json,'$.event_id')) ELSE NULL END)=e.id))",
-        [$now,$floor,$floor,$floor])->fetchAll();
+        WHERE e.canceled=0 AND ((e.prepare_at<=? AND e.close_at>=?) OR (e.close_at>=? AND (j.status IN ('error','uncertain') OR (j.status='ready' AND j.remote_status IN ('complete','missing','revoked')))) OR (e.close_at>=? AND ai.event_id IS NOT NULL) $extra)",$parameters)->fetchAll());
     foreach($events as $e){
+        if(!isset($agents[$e['agent_id']]))continue; // Agent associated concurrently; next scan will include it.
         $o=$overrides[$e['agent_id']]??null;
         $matches=$o&&$o['event_id']===$e['id']&&(int)$o['revision']===(int)$e['revision'];
         $inWindow=(int)$e['prepare_at']<=$now&&(int)$e['close_at']>=$floor;
@@ -165,22 +204,29 @@ function alDispatch(array $settings,array $rules,int $now): array {
 function alRun(bool $cron,int $now=0): array {
     global $db;
     $now=$now?:time();
-    if(!ensureAccountsSchema())throw new DomainException('Schema utenti non inizializzato.');
-    ensureObsSchema();ensureYoutubeSchema();ensureAlertsSchema();
-    alLock();
+    if(!alStage('schema_accounts',static fn()=>ensureAccountsSchema()))throw new DomainException('Schema utenti non inizializzato.');
+    alStage('schema_obs',static fn()=>ensureObsSchema());
+    alStage('schema_youtube',static fn()=>ensureYoutubeSchema());
+    alStage('schema_alerts',static fn()=>ensureAlertsSchema());
+    alStage('lock',static fn()=>alLock());
     try{
-        $settings=alSettings();$rules=alRules();
-        $signals=alSignals($settings,$now,$cron);
-        $db->beginTransaction();
-        try{
-            $result=alReconcile($signals,$settings,$rules,$now);
-            q('UPDATE sc_alert_settings SET last_scan=?,last_cron=IF(?=1,?,last_cron) WHERE id=1',[$now,(int)$cron,$now]);
-            // Retain closed history for 90 days; never purge open incidents.
-            q('DELETE FROM sc_alert_incidents WHERE resolved_at<?',[$now-90*86400]);
-            $db->commit();
-        }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
-        return $result+alDispatch($settings,$rules,$now);
-    }finally{alUnlock();}
+        $settings=alStage('settings',static fn()=>alSettings());$rules=alStage('rules',static fn()=>alRules());
+        $signals=alStage('signals',static fn()=>alSignals($settings,$now,$cron));
+        $result=alStage('persist',static function()use($db,$signals,$settings,$rules,$now,$cron){
+            $db->beginTransaction();
+            try{
+                $result=alStage('incidents',static fn()=>alReconcile($signals,$settings,$rules,$now));
+                q('UPDATE sc_alert_settings SET last_scan=?,last_cron=IF(?=1,?,last_cron) WHERE id=1',[$now,(int)$cron,$now]);
+                // Retain closed history for 90 days; never purge open incidents.
+                q('DELETE FROM sc_alert_incidents WHERE resolved_at<?',[$now-90*86400]);
+                $db->commit();
+                return $result;
+            }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+        });
+        return $result+alStage('dispatch',static fn()=>alDispatch($settings,$rules,$now));
+    }finally{
+        try{alUnlock();}catch(Throwable $e){alDiagnostic($e,'unlock');}
+    }
 }
 function alSummary(int $now): array {
     $s=alSettings();

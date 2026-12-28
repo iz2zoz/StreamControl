@@ -8,6 +8,7 @@ class Element {
     append(...items){this.children.push(...items);}
     replaceChildren(...items){this.children=items;}
     querySelectorAll(tag){return this.children.filter(n=>n.tagName===tag.toUpperCase());}
+    setAttribute(key,value){this.attrs[key]=value;}
     getAttribute(key){return this[key]??null;}
     removeAttribute(key){delete this[key];}
     click(){if(!this.disabled)this.handlers.click?.();}
@@ -66,5 +67,27 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
     assert.ok(get('sw-source-list').children.find(x=>x.tagName==='BUTTON').disabled);
     get('sw-start-record').click();await flush();await flush();
     const rec=posts.find(p=>p.action==='start_record');assert.ok(rec);assert.ok(!('target' in rec)&&!('context' in rec));
-    console.log('PASS: switcher UI fixture, stale image, pending guard, Preview, TAKE, direct Program, scoped visibility and output commands');
+    const mic={name:'Mic <test>',uuid:null,db:-12.5,muted:false,peak_db:-20};
+    snapshot={...snapshot,allowed:true,pending:null,audio_allowed:true,audio:[mic],switcher:sw};
+    interval();await flush();await flush();
+    let row=get('sw-audio-list').children[0], control=row.children[2], slider=control.children[0], applyAudio=control.children[2], mute=control.children[3];
+    assert.equal(applyAudio.disabled,true);assert.equal(mute.disabled,false);
+    slider.value='-6';slider.handlers.input();
+    assert.equal(applyAudio.disabled,false);
+    snapshot={...snapshot,audio:[{...mic,peak_db:-3}]};
+    interval();await flush();await flush();
+    assert.equal(get('sw-audio-list').children[0],row,'meter changes do not discard fader draft');
+    assert.equal(slider.value,'-6');
+    applyAudio.click();await flush();await flush();
+    const vol=posts.find(p=>p.action==='set_input_volume');assert.ok(vol);assert.deepEqual(JSON.parse(vol.audio_command),{name:mic.name,uuid:null,db:-12.5,muted:false,value_db:-6});
+    assert.equal(applyAudio.disabled,true);
+    snapshot={...snapshot,allowed:true,pending:null,audio_allowed:true,audio:[{...mic,db:-6}]};
+    interval();await flush();await flush();
+    row=get('sw-audio-list').children[0];mute=row.children[2].children[3];
+    assert.equal(mute.disabled,false);mute.click();await flush();await flush();
+    assert.equal(JSON.parse(posts.find(p=>p.action==='mute_input').audio_command).db,-6);
+    snapshot={...snapshot,allowed:true,pending:null,audio_allowed:false,audio:[mic]};
+    interval();await flush();await flush();
+    assert.equal(get('sw-audio-list').children[0].children[2].children[3].disabled,true);
+    console.log('PASS: switcher UI fixture, stale image, pending guard, Preview, TAKE, direct Program, scoped visibility, output commands, audio fader and mute');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -102,6 +102,7 @@ if ($action === 'heartbeat') {
         // Faster command polling only while the live panel/multiview is watched and
         // a new agent has explicitly enabled live switching.
         if($hasObs&&!empty($details['switch_enabled'])&&multiviewWatching($id))$response['heartbeat_seconds']=3;
+        if($hasObs)$response['audio_active']=(bool)q('SELECT agent_id FROM sc_obs_switch_watch WHERE agent_id=? AND viewed_until>UTC_TIMESTAMP()',[$id])->fetchColumn();
         if($hasObs){$response['multiview_active']=$watching;$response['obs_protocol']=1;$response['obs_details_version']=1;$response['obs_command']=$command;if($result!==null)$response['obs_result_ack']=$result['id'];}
         reply(200,$response);
     } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }

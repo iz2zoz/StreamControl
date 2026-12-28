@@ -19,7 +19,7 @@ if($selected){
 }
 pageStart('Regia live',true);
 ?>
-<div class="heading"><div><h1>Regia live</h1><p>Controllo encoder, scene e sorgenti OBS</p></div><div class="page-actions"><?php if($selected): ?><a class="button secondary" href="obs.php?agent=<?= e($id) ?>">Stato OBS</a><?php endif; ?><a class="button secondary" href="multiview.php">Multiview</a></div></div>
+<div class="heading"><div><h1>Regia live</h1><p>Controllo encoder, scene, sorgenti e audio OBS</p></div><div class="page-actions"><?php if($selected): ?><a class="button secondary" href="obs.php?agent=<?= e($id) ?>">Stato OBS</a><?php endif; ?><a class="button secondary" href="multiview.php">Multiview</a></div></div>
 <?php if(!$selected): ?><section class="panel"><h2>Nessuna regia associata</h2><p>Associa una postazione per utilizzare la regia live.</p><?php if(canManageRegies($user)): ?><a class="button" href="system_setup.php?tab=regie">Associa regia</a><?php endif; ?></section><?php else: ?>
 <section class="panel switch-toolbar"><form method="get" class="switch-select-regie"><label>Regia<select name="agent"><?php foreach($agents as $a): ?><option value="<?= e($a['id']) ?>" <?= $a['id']===$id?'selected':'' ?>><?= e($a['label'].' · '.$a['hostname']) ?></option><?php endforeach; ?></select></label><button class="secondary">Apri regia</button></form>
 <div><span id="sw-obs-status" class="badge stale">In attesa</span><p id="sw-updated" class="muted switch-meta">—</p></div></section>
@@ -62,6 +62,12 @@ pageStart('Regia live',true);
  <p class="hint">Mostra/nascondi modifica la visibilità dell’elemento nella scena indicata, come l’occhio in OBS. Non è un mute audio. Una modifica a Program o a una scena riutilizzata può avere effetto in onda; Advanced Scene Switcher può modificarla nuovamente.</p>
 </section>
 <section class="panel setup-next">
+ <div class="section-head switch-head"><h2>Mixer audio OBS</h2><span id="sw-audio-status" class="badge stale">In attesa</span></div>
+ <p class="hint" id="sw-audio-reason">Attendi il catalogo audio della regia.</p>
+ <div id="sw-audio-list" class="switch-audio-list" aria-label="Mixer audio"></div>
+ <p class="hint">Picco del segnale campionato (dBFS), non monitoraggio in tempo reale. Il fader indica il volume configurato in OBS. Mute e volume agiscono sulla sorgente in tutte le scene che la utilizzano; non sulla singola istanza. Advanced Scene Switcher può modificare nuovamente lo stato.</p>
+</section>
+<section class="panel setup-next">
  <div class="section-head switch-head"><h2>Esito comandi</h2><button type="button" id="sw-cancel" class="ghost" hidden disabled>Annulla prima dell'invio</button></div>
  <p id="sw-request" role="status">Nessun comando richiesto da questa pagina.</p>
  <div class="switch-last"><strong id="sw-last-action">—</strong><span id="sw-last-status" class="muted">Nessun comando registrato</span><small id="sw-last-result"></small></div>
@@ -69,5 +75,5 @@ pageStart('Regia live',true);
 </section>
 </div>
 <noscript><p>Abilita JavaScript per utilizzare la regia live.</p></noscript>
-<script src="assets/switcher.js?v=0.8.0" defer></script>
+<script src="assets/switcher.js?v=0.9.1" defer></script>
 <?php endif; pageEnd(); ?>

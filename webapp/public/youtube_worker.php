@@ -27,5 +27,5 @@ catch(DomainException $e){$status=409;$reply['error']=$e->getMessage();}
 catch(Throwable $e){$status=500;$reply['error']='youtube_error';error_log('StreamControl YouTube worker: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());}
 try{$reply['alerts']=alRun(true);}
 catch(DomainException $e){if($status===200)$status=409;$reply['alerts_error']=$e->getMessage();}
-catch(Throwable $e){if($status===200)$status=500;$reply['alerts_error']='monitor_error';error_log('StreamControl alerts worker: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());}
+catch(Throwable $e){if($status===200)$status=500;$reply['alerts_error']='monitor_error';$reply['alerts_diagnostic']=alDiagnostic($e,'cron');}
 http_response_code($status);echo json_encode($reply,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

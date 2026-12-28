@@ -97,7 +97,7 @@ public partial class MainWindow : Window
             remotelyPaired = true;
             var credentials = new Credentials(server,result.AgentId,result.Token,result.Label);
             CredentialStore.Save(credentials);
-            _credentials = credentials; _blocked = false; _failures = 0; _obsResult=null; _detailsVersion=0; OpenScheduleStore(); _=SyncScheduleAsync();
+            _credentials = credentials; _blocked = false; _failures = 0; _obsResult=null; _detailsVersion=0; _audioWatchTick=0; OpenScheduleStore(); _=SyncScheduleAsync();
             ServerBox.Text = server; LabelText.Text = "Regia: " + result.Label;
             MarkOnline(result.ServerUtc,result.Interval);
             _timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();
@@ -167,7 +167,7 @@ public partial class MainWindow : Window
                 "Scollega postazione",MessageBoxButton.YesNo,MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         try
         {
-            CredentialStore.Delete(); _timer.Stop(); _credentials = null; OpenScheduleStore(); _multiviewActive=false; _obsResult=null; _detailsVersion=0; _blocked = false; _storeError = false; _failures = 0;
+            CredentialStore.Delete(); _timer.Stop(); _credentials = null; OpenScheduleStore(); _multiviewActive=false; _obsResult=null; _detailsVersion=0; _audioWatchTick=0; _blocked = false; _storeError = false; _failures = 0;
             LabelText.Text = "Regia: —"; SyncedText.Text = "Ultimo heartbeat: —"; ServerTimeText.Text = "Ora server: —"; IntervalText.Text = "Intervallo: —";
             SetStatus("Non associato","Generare un nuovo codice dalla dashboard.","#283849");
         }

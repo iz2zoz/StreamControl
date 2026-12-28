@@ -5,7 +5,7 @@ internal static partial class ObsController
     internal static async Task<ObsOutcome> ExecuteSwitchAsync(ObsSettings settings,string action,string? target,ObsSwitchContext? expected,
         CancellationToken ct,Func<string?,bool> allow,ObsSceneItem? item=null)
     {
-        if(!settings.IsConfigured||!settings.RemoteEnabled||!settings.RemoteSwitchEnabled||!ObsSwitching.IsAction(action)||
+        if(!settings.IsConfigured||!settings.RemoteEnabled||!settings.RemoteSwitchEnabled||!ObsSwitching.IsAction(action)||ObsAudio.IsAction(action)||
            !ObsCatalog.ValidName(target)||expected is null||!allow(null)||
            (ObsSwitching.IsSource(action)?(!settings.RemoteSourceEnabled||!ObsSwitching.SourceTargetValid(item)||item!.Name!=target):item is not null))return new("rejected","not_allowed");
         bool submitted=false;

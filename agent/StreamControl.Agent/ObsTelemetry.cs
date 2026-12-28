@@ -32,6 +32,8 @@ internal sealed record ObsDetails
 {
     [JsonPropertyName("output_control")] public bool? OutputControl {get;init;}
     [JsonPropertyName("record_enabled")] public bool RecordEnabled {get;init;}
+    [JsonPropertyName("audio_enabled")] public bool AudioEnabled {get;init;}
+    [JsonPropertyName("audio")] public ObsAudioInput[]? Audio {get;init;}
     [JsonPropertyName("source_enabled")] public bool SourceEnabled {get;init;}
     [JsonPropertyName("switch_enabled")] public bool SwitchEnabled {get;init;}
     [JsonPropertyName("switcher")] public ObsSwitchState? Switcher {get;init;}

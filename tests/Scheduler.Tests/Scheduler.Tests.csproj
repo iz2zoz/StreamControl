@@ -8,6 +8,7 @@
  <ItemGroup>
   <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+  <Compile Include="../../agent/StreamControl.Agent/ObsAudio.cs" Link="ObsAudio.cs"/>
   <Compile Include="../../agent/StreamControl.Agent/ObsProtocol.cs" Link="ObsProtocol.cs"/>
   <Compile Include="../../agent/StreamControl.Agent/ObsSwitching.cs" Link="ObsSwitching.cs"/>
   <Compile Include="../../agent/StreamControl.Agent/ObsTelemetry.cs" Link="ObsTelemetry.cs"/>

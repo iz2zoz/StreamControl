@@ -22,14 +22,15 @@ internal sealed record HeartbeatResponse(
     [property: JsonPropertyName("obs_command")] ObsCommand? Command = null,
     [property: JsonPropertyName("obs_result_ack")] string? ResultAck = null,
     [property: JsonPropertyName("obs_details_version")] int DetailsVersion=0,
-    [property: JsonPropertyName("multiview_active")] bool MultiviewActive=false);
+    [property: JsonPropertyName("multiview_active")] bool MultiviewActive=false,
+    [property: JsonPropertyName("audio_active")] bool AudioActive=false);
 internal sealed class ApiException(string message, HttpStatusCode status) : Exception(message)
 {
     public HttpStatusCode Status { get; } = status;
 }
 internal sealed class AgentApi : IDisposable
 {
-    public const string Version = "0.8.0";
+    public const string Version = "0.9.1";
     private readonly HttpClient _client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,

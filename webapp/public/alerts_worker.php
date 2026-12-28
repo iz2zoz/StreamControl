@@ -22,3 +22,4 @@ if(!$isCli){
 }
 try{$r=alRun(false);$late=alCronLate(alSettings(),time());if($late)http_response_code(503);echo json_encode(['alerts'=>$r,'cron_late'=>$late],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);}
 catch(DomainException $e){http_response_code(409);echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);}
+catch(Throwable $e){http_response_code(500);echo json_encode(['error'=>'monitor_error','diagnostic'=>alDiagnostic($e,'watchdog')],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);}

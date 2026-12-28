@@ -14,7 +14,7 @@ internal sealed class ObsProtocol : IDisposable
         string secret=Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(password+salt)));
         return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(secret+challenge)));
     }
-    internal static async Task<ObsProtocol> ConnectAsync(int port,string password,CancellationToken ct)
+    internal static async Task<ObsProtocol> ConnectAsync(int port,string password,CancellationToken ct,bool meters=false)
     {
         var client=new ObsProtocol();
         try {
@@ -28,7 +28,7 @@ internal sealed class ObsProtocol : IDisposable
                 throw new InvalidDataException("WebSocket OBS deve richiedere autenticazione.");
             string salt=auth.GetProperty("salt").GetString()??throw new InvalidDataException();
             string challenge=auth.GetProperty("challenge").GetString()??throw new InvalidDataException();
-            await client.SendAsync(new {op=1,d=new {rpcVersion=1,authentication=Authentication(password,salt,challenge),eventSubscriptions=0}},ct);
+            await client.SendAsync(new {op=1,d=new {rpcVersion=1,authentication=Authentication(password,salt,challenge),eventSubscriptions=meters?65536:0}},ct);
             var identified=await client.ReceiveAsync(ct);
             if(identified.GetProperty("op").GetInt32()!=2||identified.GetProperty("d").GetProperty("negotiatedRpcVersion").GetInt32()!=1)
                 throw new InvalidDataException("Identificazione OBS non riuscita.");
@@ -53,15 +53,26 @@ internal sealed class ObsProtocol : IDisposable
         }
         using var doc=JsonDocument.Parse(buffer.ToArray());return doc.RootElement.Clone();
     }
-    internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct,string? target=null,int? itemId=null,bool? itemEnabled=null)
+    internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct,string? target=null,int? itemId=null,bool? itemEnabled=null,string? inputUuid=null,double? volumeDb=null,bool? muted=null)
     {
         // Only requests used by this agent; no arbitrary commands or request data.
-        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "StartRecord" or "StopRecord" or "GetSceneItemList" or "SetSceneItemEnabled" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection" or "GetCurrentProgramScene" or "GetStudioModeEnabled" or "GetCurrentPreviewScene" or "GetSourceScreenshot" or "GetSceneList" or "GetSceneTransitionList" or "GetCurrentSceneTransitionCursor" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition" or "TriggerStudioModeTransition"))
+        if(type is not ("GetInputList" or "GetInputVolume" or "GetInputMute" or "SetInputVolume" or "SetInputMute" or "GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "StartRecord" or "StopRecord" or "GetSceneItemList" or "SetSceneItemEnabled" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection" or "GetCurrentProgramScene" or "GetStudioModeEnabled" or "GetCurrentPreviewScene" or "GetSourceScreenshot" or "GetSceneList" or "GetSceneTransitionList" or "GetCurrentSceneTransitionCursor" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition" or "TriggerStudioModeTransition"))
             throw new ArgumentException("Richiesta OBS non consentita.");
         if(type!="SetSceneItemEnabled"&&(itemId is not null||itemEnabled is not null))
             throw new ArgumentException("Parametri sorgente non previsti.");
+        bool audio=type is "GetInputVolume" or "GetInputMute" or "SetInputVolume" or "SetInputMute";
+        if(!audio&&(inputUuid is not null||volumeDb is not null||muted is not null))throw new ArgumentException("Parametri audio non previsti.");
         string id=Guid.NewGuid().ToString("N");
-        if(type is "SetCurrentProfile" or "SetCurrentSceneCollection" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition"){
+        if(audio){
+            if(!ObsCatalog.ValidName(target)||!ObsAudio.ValidUuid(inputUuid)||
+               (type=="SetInputVolume"?volumeDb is null||!ObsAudio.ValidDb(volumeDb.Value):volumeDb is not null)||
+               (type=="SetInputMute"?muted is null:muted is not null))throw new ArgumentException("Parametri audio non validi.");
+            var requestData=new Dictionary<string,object>();
+            if(inputUuid is not null)requestData["inputUuid"]=inputUuid;else requestData["inputName"]=target!;
+            if(volumeDb is double db)requestData["inputVolumeDb"]=db;
+            if(muted is bool m)requestData["inputMuted"]=m;
+            await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData}},ct);
+        }else if(type is "SetCurrentProfile" or "SetCurrentSceneCollection" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition"){
             if(!ObsCatalog.ValidName(target))throw new ArgumentException("Nome OBS non valido.");
             object requestData=type switch{
                 "SetCurrentProfile"=>new {profileName=target},
@@ -96,6 +107,16 @@ internal sealed class ObsProtocol : IDisposable
                 throw new ObsRequestException();
             return d.TryGetProperty("responseData",out var data)?data:default;
         }
+    }
+    internal async Task<Dictionary<string,double>> SamplePeaksAsync(CancellationToken ct)
+    {
+        var peaks=new Dictionary<string,double>(StringComparer.Ordinal);
+        using var sample=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        sample.CancelAfter(TimeSpan.FromMilliseconds(350));
+        try{
+            for(int i=0;i<12;i++)ObsAudio.AddPeaks(await ReceiveAsync(sample.Token),peaks);
+        }catch(OperationCanceledException) when(!ct.IsCancellationRequested){}
+        return peaks;
     }
     public void Dispose()=>_socket.Dispose();
 }

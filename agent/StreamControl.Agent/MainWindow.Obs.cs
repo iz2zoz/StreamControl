@@ -14,6 +14,8 @@ public partial class MainWindow
     private long _obsObserved;
     private ObsCommandResult? _obsResult;
     private int _detailsVersion;
+    private long _audioWatchTick;
+    private bool AudioWatching=>_audioWatchTick!=0&&Stopwatch.GetElapsedTime(_audioWatchTick)<TimeSpan.FromSeconds(16)&&_credentials is not null&&!_blocked&&_failures==0;
     private ObsDetails _obsDetails=new();
     private ObsCatalogCache _catalog=new();
     private bool _catalogSaveFailed;
@@ -32,6 +34,7 @@ public partial class MainWindow
         ObsSelectionRemoteBox.IsChecked=_obsSettings.RemoteSelectionEnabled;
         ObsSwitchRemoteBox.IsChecked=_obsSettings.RemoteSwitchEnabled;
         ObsSourceRemoteBox.IsChecked=_obsSettings.RemoteSourceEnabled;
+        ObsAudioRemoteBox.IsChecked=_obsSettings.RemoteAudioEnabled;
         ObsRecordRemoteBox.IsChecked=_obsSettings.RemoteRecordEnabled;
         ObsOverrideRemoteBox.IsChecked=_obsSettings.RemoteOverrideEnabled;
         _obsTimer.Interval=TimeSpan.FromSeconds(_obsSettings.RemoteSwitchEnabled?3:5);
@@ -53,7 +56,7 @@ public partial class MainWindow
     private async Task ObserveObsAsync()
     {
         var settings=_obsSettings;
-        var snapshot=await ObsController.ProbeAsync(settings,_stop.Token,true);
+        var snapshot=await ObsController.ProbeAsync(settings,_stop.Token,true,AudioWatching);
         if(_closed||!ReferenceEquals(settings,_obsSettings))return;
         var details=snapshot.Details??new ObsDetails();
         if(details.Profiles.Length>0||details.Collections.Length>0){
@@ -87,7 +90,12 @@ public partial class MainWindow
     private ObsDetails? DetailsForHeartbeat()
     {
         if(_detailsVersion!=1||_obsBusy||_obsObserved==0||Stopwatch.GetElapsedTime(_obsObserved)>TimeSpan.FromSeconds(15))return null;
+        // Keep optional audio within the existing heartbeat size budget.
+        var audio=AudioWatching&&_obsSettings.RemoteEnabled&&_obsSettings.RemoteSwitchEnabled&&_obsSettings.RemoteAudioEnabled?_obsDetails.Audio:null;
+        if(audio is not null&&System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(_obsDetails).Length>52000)audio=null;
         return _obsDetails with {
+            AudioEnabled=SwitchPermitted()&&audio is not null,
+            Audio=audio,
             SelectionEnabled=_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled&&_obsSettings.RemoteSelectionEnabled,
             SwitchEnabled=SwitchPermitted(),
             SourceEnabled=SwitchPermitted()&&_obsSettings.RemoteSourceEnabled&&_obsDetails.Switcher?.Items is not null,
@@ -169,7 +177,8 @@ public partial class MainWindow
             var next=new ObsSettings(ObsPathBox.Text.Trim().Trim('"'),port,ObsPasswordBox.Password,ObsRemoteBox.IsChecked==true,(ObsNetworkBox.SelectedItem as NetworkOption)?.Id??"",ObsRemoteBox.IsChecked==true&&ObsSelectionRemoteBox.IsChecked==true,MultiviewBox.IsChecked==true,ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true,
                 ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true&&ObsSourceRemoteBox.IsChecked==true,
                 ObsRemoteBox.IsChecked==true&&ObsRecordRemoteBox.IsChecked==true,
-                ObsRemoteBox.IsChecked==true&&ObsOverrideRemoteBox.IsChecked==true);
+                ObsRemoteBox.IsChecked==true&&ObsOverrideRemoteBox.IsChecked==true,
+                ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true&&ObsAudioRemoteBox.IsChecked==true);
             if(!next.IsConfigured){
                 if(_obsSettings.RemoteEnabled&&ObsRemoteBox.IsChecked!=true){DisableRemoteObs();return;}
                 ObsSettingsText.Text="Indica un obs64.exe esistente, una porta valida e la password WebSocket.";return;
@@ -186,6 +195,9 @@ public partial class MainWindow
             if(next.RemoteSourceEnabled&&!_obsSettings.RemoteSourceEnabled&&MessageBox.Show(this,
                 "Consentire anche mostra/nascondi sorgenti nelle scene Program e Preview, durante la diretta? Il cambio può modificare il video in onda.",
                 "Visibilità sorgenti",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsSourceRemoteBox.IsChecked=false;return;}
+            if(next.RemoteAudioEnabled&&!_obsSettings.RemoteAudioEnabled&&MessageBox.Show(this,
+                "Consentire la lettura dei livelli audio e la modifica di volume e mute delle sorgenti dalla dashboard, anche durante una diretta? I comandi agiscono sull’intera sorgente OBS.",
+                "Mixer audio remoto",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsAudioRemoteBox.IsChecked=false;return;}
             if(next.RemoteRecordEnabled&&!_obsSettings.RemoteRecordEnabled&&MessageBox.Show(this,
                 "Consentire l’avvio e l’arresto remoto della registrazione locale OBS fuori dalle dirette riservate al palinsesto?",
                 "Registrazione remota",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsRecordRemoteBox.IsChecked=false;return;}
@@ -199,7 +211,7 @@ public partial class MainWindow
             ObsSettingsStore.Save(next);_obsSettings=next;
             ObsSelectionRemoteBox.IsChecked=next.RemoteSelectionEnabled;
             ObsSwitchRemoteBox.IsChecked=next.RemoteSwitchEnabled;
-            ObsSourceRemoteBox.IsChecked=next.RemoteSourceEnabled;ObsRecordRemoteBox.IsChecked=next.RemoteRecordEnabled;ObsOverrideRemoteBox.IsChecked=next.RemoteOverrideEnabled;
+            ObsAudioRemoteBox.IsChecked=next.RemoteAudioEnabled;ObsSourceRemoteBox.IsChecked=next.RemoteSourceEnabled;ObsRecordRemoteBox.IsChecked=next.RemoteRecordEnabled;ObsOverrideRemoteBox.IsChecked=next.RemoteOverrideEnabled;
             _obsTimer.Interval=TimeSpan.FromSeconds(next.RemoteSwitchEnabled?3:5);
             _lastStreamCounter=null;_lastNicCounter=null;_obsDetails=new();
             _obsSnapshot=new("blocked",RemoteEnabled:next.RemoteEnabled);_obsObserved=0;
@@ -208,12 +220,22 @@ public partial class MainWindow
             if(!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
         }catch{ObsSettingsText.Text="Configurazione non salvata. Controlla il percorso, la porta e i permessi.";}
     }
+    private void DisableRemoteAudio_Click(object sender,RoutedEventArgs e)
+    {
+        var next=_obsSettings with {RemoteAudioEnabled=false};
+        _obsSettings=next;ObsAudioRemoteBox.IsChecked=false;
+        _obsDetails=_obsDetails with {Audio=null,AudioEnabled=false};
+        RefreshObs();
+        try{ObsSettingsStore.Save(next);ObsSettingsText.Text="Mixer remoto disattivato. Lo switching resta invariato.";}
+        catch{ObsSettingsText.Text="Mixer disattivato in memoria; salvataggio non riuscito. Verifica prima di riavviare.";}
+        if(!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
+    }
     private void DisableRemoteSwitch_Click(object sender,RoutedEventArgs e)
     {
         // Available even during a scheduled live; never abort a command already sent to OBS.
-        var next=_obsSettings with {RemoteSwitchEnabled=false,RemoteSourceEnabled=false};
-        _obsSettings=next;ObsSwitchRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;_obsTimer.Interval=TimeSpan.FromSeconds(5);
-        _obsDetails=_obsDetails with {Switcher=null,SwitchEnabled=false,SourceEnabled=false};
+        var next=_obsSettings with {RemoteSwitchEnabled=false,RemoteSourceEnabled=false,RemoteAudioEnabled=false};
+        _obsSettings=next;ObsSwitchRemoteBox.IsChecked=false;ObsAudioRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;_obsTimer.Interval=TimeSpan.FromSeconds(5);
+        _obsDetails=_obsDetails with {Switcher=null,SwitchEnabled=false,SourceEnabled=false,Audio=null,AudioEnabled=false};
         RefreshObs();
         try{ObsSettingsStore.Save(next);ObsSettingsText.Text="Switching remoto disattivato. Il palinsesto continua normalmente.";}
         catch{ObsSettingsText.Text="Switching disattivato in memoria; salvataggio non riuscito. Verifica prima di riavviare.";}
@@ -225,9 +247,9 @@ public partial class MainWindow
     }
     private void DisableRemoteObs()
     {
-        var next=_obsSettings with {RemoteEnabled=false,RemoteSelectionEnabled=false,RemoteSwitchEnabled=false,RemoteSourceEnabled=false,RemoteRecordEnabled=false,RemoteOverrideEnabled=false};
+        var next=_obsSettings with {RemoteEnabled=false,RemoteSelectionEnabled=false,RemoteSwitchEnabled=false,RemoteSourceEnabled=false,RemoteRecordEnabled=false,RemoteOverrideEnabled=false,RemoteAudioEnabled=false};
         // Disable in memory first, even if an on-disk write fails.
-        _obsSettings=next;ObsRemoteBox.IsChecked=false;ObsSelectionRemoteBox.IsChecked=false;ObsSwitchRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;ObsRecordRemoteBox.IsChecked=false;ObsOverrideRemoteBox.IsChecked=false;
+        _obsSettings=next;ObsRemoteBox.IsChecked=false;ObsSelectionRemoteBox.IsChecked=false;ObsSwitchRemoteBox.IsChecked=false;ObsAudioRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;ObsRecordRemoteBox.IsChecked=false;ObsOverrideRemoteBox.IsChecked=false;
         _obsTimer.Interval=TimeSpan.FromSeconds(5);
         _obsSnapshot=_obsSnapshot with {RemoteEnabled=false};RefreshObs();
         ObsSettingsStore.Save(next);
@@ -250,13 +272,13 @@ public partial class MainWindow
         await RunObsAsync(action,"Locale",selected);
         if(!_closed&&!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
     }
-    private async Task<ObsOutcome> RunObsAsync(string action,string origin,string? target=null,ObsSwitchContext? context=null,long expiresAt=0,ObsSceneItem? item=null)
+    private async Task<ObsOutcome> RunObsAsync(string action,string origin,string? target=null,ObsSwitchContext? context=null,long expiresAt=0,ObsSceneItem? item=null,ObsAudioCommand? audioCommand=null)
     {
-        bool switching=ObsSwitching.IsAction(action), output=ObsController.OutputAction(action), source=ObsSwitching.IsSource(action);
+        bool switching=ObsSwitching.IsAction(action), output=ObsController.OutputAction(action), source=ObsSwitching.IsSource(action), audio=ObsAudio.IsAction(action);
         bool denied=switching
-            ?origin!="Dashboard"||!SwitchPermitted()||expiresAt<=UtcNow()||(source&&!_obsSettings.RemoteSourceEnabled)
+            ?origin!="Dashboard"||!SwitchPermitted()||expiresAt<=UtcNow()||(source&&!_obsSettings.RemoteSourceEnabled)||(audio&&!_obsSettings.RemoteAudioEnabled)
             :ScheduleReserved||(output&&(!ManualOutputPermitted()||(expiresAt>0&&expiresAt<=UtcNow())));
-        if(_obsBusy||_closed||denied)return new("rejected","not_allowed");
+        if(_obsBusy||_closed||denied||(audio?item is not null||audioCommand is null:audioCommand is not null))return new("rejected","not_allowed");
         _obsBusy=true;RefreshObs();ObsActionText.Text=origin+": comando in corso…";
         try{
             if(_obsProbeTask is {IsCompleted:false})await _obsProbeTask;
@@ -267,7 +289,10 @@ public partial class MainWindow
                 ?()=>ReferenceEquals(settings,_obsSettings)&&ManualOutputPermitted()&&(expiresAt==0||UtcNow()<expiresAt)&&
                     (origin!="Dashboard"||(_obsSettings.RemoteEnabled&&(!ObsController.RecordAction(action)||_obsSettings.RemoteRecordEnabled)))
                 :null;
-            var outcome=switching
+            var outcome=audio
+                ?await ObsController.ExecuteAudioAsync(settings,action,target,context,audioCommand,_stop.Token,
+                    state=>ReferenceEquals(settings,_obsSettings)&&SwitchPermitted(state)&&UtcNow()<expiresAt&&_obsSettings.RemoteAudioEnabled)
+                :switching
                 ?await ObsController.ExecuteSwitchAsync(settings,action,target,context,_stop.Token,
                     state=>ReferenceEquals(settings,_obsSettings)&&SwitchPermitted(state)&&UtcNow()<expiresAt&&(!source||_obsSettings.RemoteSourceEnabled),item)
                 :await ObsController.ExecuteAsync(settings,action,_stop.Token,target,allow:outputGuard);
@@ -286,6 +311,9 @@ public partial class MainWindow
     private async Task HandleObsResponseAsync(HeartbeatResponse reply)
     {
         _detailsVersion=reply.DetailsVersion;
+        bool wasWatching=AudioWatching;
+        _audioWatchTick=reply.AudioActive?Stopwatch.GetTimestamp():0;
+        if(!wasWatching&&AudioWatching)ScheduleObsProbe();
         if(reply.ObsProtocol!=1){
             if(_obsSettings.RemoteEnabled&&!_closed)ObsSettingsText.Text="La webapp non supporta il protocollo OBS. Solo il controllo locale è disponibile.";
             return;
@@ -301,7 +329,7 @@ public partial class MainWindow
         else if((ObsSwitching.IsAction(command.Action)||ObsController.OutputAction(command.Action)&&command.SwitchExpiresAt>0)&&(Math.Abs(UtcNow()-reply.ServerUtc.ToUnixTimeSeconds())>5||
             command.SwitchExpiresAt<=UtcNow()||command.SwitchExpiresAt>reply.ServerUtc.ToUnixTimeSeconds()+15))
             result=new("rejected","timeout");
-        else result=await RunObsAsync(command.Action,"Dashboard",command.Target,command.SwitchContext,command.SwitchExpiresAt,command.SourceItem);
+        else result=await RunObsAsync(command.Action,"Dashboard",command.Target,command.SwitchContext,command.SwitchExpiresAt,command.SourceItem,command.AudioCommand);
         _obsResult=new(command.Id,result.Outcome,result.Code);
     }
 }
