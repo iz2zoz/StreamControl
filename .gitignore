@@ -10,3 +10,6 @@ __pycache__/
 *.pyc
 webapp/private/.install.lock
 webapp/private/.config-*.php
+
+# CSS di personalizzazione locale, non distribuito per impostazione predefinita.
+/webapp/public/assets/custom.css

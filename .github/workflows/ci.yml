@@ -35,6 +35,7 @@ jobs:
           php tests/obs_test.php
           php tests/schedule_test.php
           php tests/youtube_test.php
+          php tests/theme_test.php
       - name: Test local QR generator
         run: node tests/qr_test.js
       - name: Test switcher UI fixture
@@ -71,12 +72,12 @@ jobs:
           python3 tests/integration.py
       - name: Package webapp (tracked source files only)
         if: matrix.setup_mode == 'wizard'
-        run: git archive --format=zip -o StreamControl-webapp-0.5.1.zip HEAD webapp docs LICENSE README.md
+        run: git archive --format=zip -o StreamControl-webapp-0.5.2.zip HEAD webapp docs LICENSE README.md
       - uses: actions/upload-artifact@v4
         if: matrix.setup_mode == 'wizard'
         with:
-          name: StreamControl-webapp-0.5.1
-          path: StreamControl-webapp-0.5.1.zip
+          name: StreamControl-webapp-0.5.2
+          path: StreamControl-webapp-0.5.2.zip
           retention-days: 7
   windows:
     runs-on: windows-latest

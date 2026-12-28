@@ -1,0 +1,28 @@
+/*
+ * OPTIONAL: copy to custom.css in this directory and edit the copy.
+ * custom.css is automatically loaded after style.css and theme.css.
+ * It is not included in the standard package and can be preserved on upgrade.
+ *
+ * The background images work without custom.css.
+ */
+
+:root {
+    /* Overlay opacity: 0 = fully visible image, 1 = opaque dark overlay. */
+    --sc-login-overlay: .55;
+    --sc-dashboard-overlay: .83;
+
+    /* Adjust the focal point if needed, e.g. 65% center. */
+    --sc-login-position: center;
+    --sc-dashboard-position: center;
+    --sc-login-position-portrait: center;
+    --sc-dashboard-position-portrait: center;
+
+    /* Optional accent color:
+    --accent: #51dfc2;
+    */
+}
+
+/* Optional per-page overrides:
+body.page-public .auth-panel { border-color: #405065; }
+body.page-app .panel { border-radius: 14px; }
+*/

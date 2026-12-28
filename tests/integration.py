@@ -39,7 +39,12 @@ class Client:
                     self.cookie="streamcontrol_session="+cookies["streamcontrol_session"].value
                     if cookies["streamcontrol_session"].value: assert cookies["streamcontrol_session"]["secure"]
         conn.close()
-        assert r.status==status, f"{path}: expected {status}, got {r.status} ({text[:300]})"
+        # For HTML validation errors, include the application notice, not just the page header.
+        # This is a loopback-only test fixture; never dump complete pages (which may contain secrets).
+        if r.status != status:
+            notice = re.search(r'<p class="notice(?: error)?"[^>]*>(.*?)</p>', text, re.S)
+            detail = notice.group(1).strip()[:300] if notice else text[:300]
+            raise AssertionError(f"{path}: expected {status}, got {r.status} ({detail})")
         return text
     def csrf(self,path="/index.php"):
         html=self.req(path,200)
@@ -438,7 +443,23 @@ schedule_url="/palinsesto.php?regia="+obs_info["agent_id"]+"&from="+local_start.
 params={"agent":obs_info["agent_id"],"title":"Messa <test>","profile":"Offline <profile>","collection":"Messa",
         "start":local_start.strftime("%Y-%m-%dT%H:%M"),"duration":"60","prep":"10","lead":"1","tail":"1","close":"2",
         "close_obs":"1","repeat":"daily","until":(local_start+timedelta(days=2)).strftime("%Y-%m-%d")}
+# The live catalog intentionally superseded the old cached profile. It must
+# not silently permit the stale profile in a new scheduled event.
+stale=submit(owner,schedule_url,"create",expected=200,**params)
+require("Seleziona un profilo e una raccolta dal catalogo memorizzato della regia." in stale,
+        "scheduler refuses the superseded profile after live catalog refresh")
+# Live switcher tests above legitimately replaced the persistent OBS catalog with
+# the most recent online profiles. Restore an explicit offline planning fixture
+# (both kinds) before testing the scheduler; never rely on earlier cached data.
+observed=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+planning_heartbeat={**heartbeat,"obs":{**heartbeat["obs"],"state":"closed","safe_to_close":False},
+    "obs_catalog":{"profiles":{"names":["Offline <profile>"],"observed_utc":observed},
+                   "collections":{"names":["Messa"],"observed_utc":observed}}}
+obs_agent.req("/api.php?action=heartbeat",200,body=planning_heartbeat,token=obs_info["token"])
 viewer.req(schedule_url,200)
+planning_html=owner.req(schedule_url,200)
+require('value="Offline &lt;profile&gt;"' in planning_html and 'value="Messa"' in planning_html,
+        "offline planning fixture has the current profile and collection")
 submit(viewer,schedule_url,"create",expected=403,**params)
 submit(owner,schedule_url,"create",**params)
 html=owner.req(schedule_url,200)
@@ -562,3 +583,40 @@ require("Playlist non valida" in html,"cross-channel playlist rejected")
 html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"]})
 require("Modello creato." in html,"current catalog token and matching options permit creation")
 print("PASS: YouTube model catalog authorization and stale selection regression")
+
+# Per-installation branding: validate the actual repository, including any
+# owner-provided assets. Only create temporary fixtures in a clean checkout.
+assets=Path("webapp/public/assets")
+all_theme_files=[assets/"images"/name for name in (
+    "login-bg.webp","login-bg-mobile.webp","dashboard-bg.webp","dashboard-bg-mobile.webp","logo.png")]
+all_theme_files.append(assets/"custom.css")
+fixture_files=[assets/"images/login-bg.webp",assets/"images/dashboard-bg-mobile.webp",assets/"images/logo.png",assets/"custom.css"]
+guest=Client()
+def expected_theme(prefix,page_class):
+    classes=[page_class]
+    if (assets/"images"/f"{prefix}-bg.webp").is_file():classes.append("has-theme-bg")
+    if (assets/"images"/f"{prefix}-bg-mobile.webp").is_file():classes.append("has-theme-bg-portrait")
+    if (assets/"images/logo.png").is_file():classes.append("has-brand-logo")
+    return 'class="'+" ".join(classes)+'"'
+def check_theme_pages(label):
+    guest_html=guest.req("/index.php",200)
+    owner_html=owner.req("/index.php",200)
+    css_exists=(assets/"custom.css").is_file()
+    require(expected_theme("login","page-public") in guest_html and expected_theme("dashboard","page-app") in owner_html and
+            'assets/theme.css' in guest_html and 'assets/theme.css' in owner_html and
+            (('assets/custom.css?' in guest_html and 'assets/custom.css?' in owner_html and
+              owner_html.index('assets/theme.css')<owner_html.index('assets/custom.css?')) if css_exists else
+             ('assets/custom.css?' not in guest_html and 'assets/custom.css?' not in owner_html)),
+            label)
+check_theme_pages("theme matches optional files in repository")
+if not any(path.exists() or path.is_symlink() for path in all_theme_files):
+    created=[]
+    try:
+        for path in fixture_files:
+            path.touch(exist_ok=False)
+            created.append(path)
+        check_theme_pages("optional images isolated by page type, custom CSS loaded last")
+    finally:
+        for path in created:path.unlink(missing_ok=True)
+else:
+    print("PASS: existing personal theme assets left untouched (isolated combinations covered by theme_test.php)")
