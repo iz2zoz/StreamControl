@@ -60,3 +60,51 @@ try{
  }
  using(var store=new ScheduleStore(path))Check(store.Load().Recover(e.StopAt+1).Result(e,"stop")?.Outcome=="uncertain","SQLite durable running journal");
 }finally{Directory.Delete(dir,true);}
+
+// 0.7: phase overlay is durable, not a bypass of output ownership.
+var (hold,holdCode)=OverrideRules.Apply(state,e,"hold",0,t-60,true);
+Check(holdCode=="accepted"&&hold.Override is {Mode:"hold"}&&hold.Reserved(e),"hold reserves a single occurrence before prepare");
+Check(ScheduleRules.Next(hold,e.StreamAt+60,true) is null,"held event does not auto-start");
+Check(!ScheduleRules.ManualOutputAllowed(hold,t-60,true),"normal output buttons cannot bypass hold");
+var nextEvent=e with{Id=new string('b',32),PrepareAt=e.CloseAt+60,StreamAt=e.CloseAt+540,StartAt=e.CloseAt+660,EndAt=e.CloseAt+4260,StopAt=e.CloseAt+4320,CloseAt=e.CloseAt+4440};
+Check(ScheduleRules.Next(hold with{Events=[e,nextEvent]},nextEvent.PrepareAt,true) is {SkipCode:"conflict"},"held reservation blocks conflicting occurrence");
+var (startEarly,startCode)=OverrideRules.Apply(state,e,"start_now",0,t-60,true);
+Check(startCode=="accepted"&&ScheduleRules.Next(startEarly,t-60,true) is {Phase:"prepare",OverrideTiming:true,SkipCode:null},"early start prepares owned OBS");
+var earlyPrepared=startEarly.Put(new(e.Id,e.Revision,"prepare","ok","verified",t-59,proof));
+Check(ScheduleRules.Next(earlyPrepared,t-59,true) is {Phase:"start",OverrideTiming:true,SkipCode:null},"early start after verified prepare");
+var (late,lateCode)=OverrideRules.Apply(hold,e,"start_now",0,e.StreamAt+60,true);
+Check(lateCode=="accepted"&&late.Override?.Until==e.StopAt+60,"late start shifts stop");
+Check(OverrideRules.Apply(hold,e,"start_now",0,e.StreamAt+60,false).Code!="accepted","clock guard on override");
+Check(OverrideRules.Apply(hold with{LeaseUntil=t},e,"start_now",0,e.StreamAt+60,true).Code!="accepted","no expired lease start");
+Check(OverrideRules.Apply(prepared,e,"stop_now",0,t+100,true).Code=="not_owned","cannot stop an unowned stream");
+var (earlyStop,stopCode)=OverrideRules.Apply(launched,e,"stop_now",0,e.StreamAt+60,true);
+Check(stopCode=="accepted"&&ScheduleRules.Next(earlyStop,e.StreamAt+60,true) is {Phase:"stop",OverrideTiming:true,SkipCode:null},"early stop with proof");
+var doneEarly=earlyStop.Put(new(e.Id,e.Revision,"stop","ok","verified",e.StreamAt+61));
+Check(ScheduleRules.Next(doneEarly,e.StreamAt+61,true) is null,"close delay measured from actual stop");
+Check(ScheduleRules.Next(doneEarly,e.StreamAt+61+e.CloseAt-e.StopAt,true) is {Phase:"close",OverrideTiming:true},"close follows actual stop");
+Check(OverrideRules.Complete(doneEarly,e,"close","ok","verified").Override is null,"completed override cleared");
+var (extended,extendCode)=OverrideRules.Apply(launched,e,"extend",30,e.StopAt-60,true);
+Check(extendCode=="accepted"&&extended.Override?.Until==e.StopAt+1800,"timed extension");
+Check(ScheduleRules.Next(extended,e.StopAt,true) is null,"no stop at original scheduled time");
+Check(ScheduleRules.SwitchAllowed(extended,e.StopAt+60,true,true),"switching remains available during extension");
+Check(ScheduleRules.Next(extended,e.StopAt+1800,true) is {Phase:"stop",OverrideTiming:true,SkipCode:null},"stop at extended deadline");
+var (indefinite,indefCode)=OverrideRules.Apply(launched,e,"extend",0,e.StopAt-60,true);
+Check(indefCode=="accepted"&&ScheduleRules.Next(indefinite,e.CloseAt+600,true) is null,"indefinite extension holds stop and close");
+var (resume,resumeCode)=OverrideRules.Apply(indefinite,e,"resume",0,e.StopAt+600,true);
+Check(resumeCode=="accepted"&&ScheduleRules.Next(resume,e.StopAt+600,true) is {Phase:"stop",OverrideTiming:true,SkipCode:null},"resume after original stop ends live");
+var interrupted=startEarly.Put(new(e.Id,e.Revision,"prepare","running","verified",t)).Recover(t+1);
+Check(interrupted.Override is {Mode:"fault"}&&ScheduleRules.Next(interrupted,t+2,true) is null,"interrupted override never replays automatically");
+var changedOverride=ScheduleRules.Merge(hold,reply,t,true);
+Check(changedOverride.Override is null&&!changedOverride.Enabled,"pre-start override revision change pauses automation");
+var keepOwned=ScheduleRules.Merge(extended,reply,t,true);
+Check(keepOwned.Override is {Mode:"extend"}&&keepOwned.Plan.Single().Revision==1,"owned extension survives revised central plan");
+var overrideDir=Path.Combine(Path.GetTempPath(),"sc-override-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(overrideDir);
+try{
+ var path=Path.Combine(overrideDir,"schedule.sqlite");
+ var receipt=new OverrideReceipt(new string('f',32),"accepted","accepted");
+ using(var store=new ScheduleStore(path))store.Save(indefinite with{OverrideReceipt=receipt});
+ using(var store=new ScheduleStore(path)){
+  var loaded=store.Load();
+  Check(loaded.Override==indefinite.Override&&loaded.OverrideToken==indefinite.OverrideToken&&loaded.OverrideReceipt==receipt,"durable override and command receipt in same SQLite document");
+ }
+}finally{Directory.Delete(overrideDir,true);}

@@ -58,13 +58,17 @@ echo "PASS: additive 0.2.2 migration and persistent offline catalog\n";
 
 require __DIR__.'/../webapp/private/schedule.php';
 ensureScheduleSchema();ensureScheduleSchema();
-foreach(['sc_schedule_state','sc_schedule_events','sc_schedule_results'] as $table)
+foreach(['sc_schedule_state','sc_schedule_events','sc_schedule_results','sc_override_state','sc_override_commands'] as $table)
     if((int)q("SELECT COUNT(*) FROM $table")->fetchColumn()!==0)throw new RuntimeException('Unexpected scheduler data.');
 scheduleBump($aid);scheduleBump($aid);
 if((int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fetchColumn()!==2||
    (int)q('SELECT COUNT(*) FROM sc_obs_commands WHERE id=?',[$cid])->fetchColumn()!==1)
     throw new RuntimeException('Schedule migration or revision failed.');
-echo "PASS: additive scheduler migration and per-agent revision\n";
+q('DROP TABLE sc_override_commands');q('DROP TABLE sc_override_state');
+ensureScheduleSchema();ensureScheduleSchema();
+if((int)q('SELECT COUNT(*) FROM sc_schedule_state WHERE agent_id=? AND revision=2',[$aid])->fetchColumn()!==1||
+   (int)q('SELECT COUNT(*) FROM sc_override_state')->fetchColumn()!==0)throw new RuntimeException('Override additive migration failed');
+echo "PASS: additive scheduler/override migration and per-agent revision\n";
 
 require __DIR__.'/../webapp/private/youtube.php';
 ensureYoutubeSchema();ensureYoutubeSchema();

@@ -30,6 +30,9 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if(!scheduleId($id))throw new DomainException('Evento non valido.');
             $existing=q('SELECT * FROM sc_schedule_events WHERE id=? AND agent_id=? FOR UPDATE',[$id,$agent])->fetch();
             if(!$existing||$existing['canceled']||(string)$existing['revision']!==$expected)throw new DomainException('Evento modificato o annullato. Ricarica il palinsesto.');
+            $activeOverride=overrideDecode(overrideState($agent)['current_json']??null);
+            if(($activeOverride&&$activeOverride['event_id']===$id)||q("SELECT id FROM sc_override_commands WHERE event_id=? AND status='queued' AND expires_at>?",[$id,$now])->fetchColumn())throw new DomainException('Evento riservato da un override: risolvi prima il controllo manuale.');
+            if($action==='cancel_series'&&($activeOverride||q("SELECT id FROM sc_override_commands WHERE agent_id=? AND status='queued' AND expires_at>?",[$agent,$now])->fetchColumn()))throw new DomainException('Override in corso sulla regia: risolvilo prima di annullare una serie.');
             if((int)$existing['prepare_at']<=$now+300)throw new DomainException('Evento troppo vicino o in esecuzione. Non si può modificare a meno di 5 minuti dalla preparazione.');
         }
         if($action==='yt_link'){
@@ -122,7 +125,8 @@ if(!$base||$base->format('Y-m-d')!==$from){$from=scheduleDate(time(),'Y-m-d');$b
 $fromAt=$base->getTimestamp();$untilAt=$base->modify('+'.$range.' days')->getTimestamp();
 $rows=$selected==='all'?q('SELECT ev.* FROM sc_schedule_events ev JOIN sc_agents a ON a.id=ev.agent_id AND a.revoked_at IS NULL WHERE ev.start_at<? AND ev.end_at>=? ORDER BY ev.start_at,ev.id',[$untilAt,$fromAt])->fetchAll():
     ($selected!==''?q('SELECT * FROM sc_schedule_events WHERE agent_id=? AND start_at<? AND end_at>=? ORDER BY start_at,id',[$selected,$untilAt,$fromAt])->fetchAll():[]);
-$results=[];$ytRows=[];
+$results=[];$ytRows=[];$overrides=[];
+foreach(q("SELECT agent_id,current_json FROM sc_override_state WHERE current_json IS NOT NULL")->fetchAll() as $o)if($active=overrideDecode($o['current_json']))$overrides[$active['event_id']]=$active;
 if($rows){
     $ids=array_column($rows,'id');
     $ytRows=array_column(q('SELECT j.event_id,j.status,j.broadcast_id,j.message,j.remote_status,j.remote_checked_at,t.label,t.privacy FROM sc_yt_jobs j JOIN sc_yt_templates t ON t.id=j.template_id WHERE j.event_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll(),null,'event_id');
@@ -181,10 +185,12 @@ pageStart('Palinsesto',true);
 <?php if(!$rows): ?><p class="muted">Nessun evento nel periodo selezionato.</p><?php endif; ?>
 <div class="schedule-list"><?php foreach($rows as $r):
 $phases=$results[$r['id']][$r['revision']]??[];$yj=$ytRows[$r['id']]??null;
-$canEdit=canManageRegies($user)&&!$r['canceled']&&(int)$r['prepare_at']>time()+300;
+$activeOverride=$overrides[$r['id']]??null;
+$canEdit=canManageRegies($user)&&!$activeOverride&&!$r['canceled']&&(int)$r['prepare_at']>time()+300;
 ?>
 <article class="schedule-event" id="event-<?= e($r['id']) ?>"><div class="section-head"><div><h3><?= e($r['title']) ?></h3><p><?= e(scheduleDate((int)$r['start_at']).' – '.scheduleDate((int)$r['end_at'])) ?><?= $r['series_id']?' · Ricorrente':'' ?></p></div>
 <span class="badge <?= $r['canceled']?'revoked':(isset($phases['stop'])&&$phases['stop']['outcome']==='ok'?'online':'stale') ?>"><?= $r['canceled']?'Annullato':(isset($phases['stop'])&&$phases['stop']['outcome']==='ok'?'Stop verificato':((int)$r['close_at']<time()?'Verifica esiti':'Programmato')) ?></span></div>
+<?php if($activeOverride): ?><p><span class="badge stale">OVERRIDE ATTIVO · <?= e(OVERRIDE_MODES[$activeOverride['mode']]) ?></span></p><?php endif; ?>
 <p class="muted"><a href="palinsesto.php?regia=<?= e($r['agent_id']) ?>&amp;from=<?= e($from) ?>"><?= e($byId[$r['agent_id']]['label']??'Regia') ?></a> · <?= e($r['profile_name']) ?> · <?= e($r['collection_name']) ?></p>
 <?php if($yj): ?><p><span class="badge <?= $yj['status']==='ready'?'online':'stale' ?>">YouTube · <?= e(YT_LABELS[$yj['status']]??$yj['status']) ?></span> <?= e($yj['label']) ?><?php if($yj['remote_status']): ?> · <?= e($yj['remote_status']) ?><?php endif; ?><?php if($yj['message']): ?> · <?= e($yj['message']) ?><?php endif; ?></p>
 <?php if(!$r['canceled']&&$yj['broadcast_id']&&in_array($yj['status'],['staged','ready'],true)): ?>
@@ -201,6 +207,7 @@ $res=$phases[$phase]??null; ?>
 <?php foreach(($results[$r['id']]??[]) as $oldRevision=>$oldPhases): if((int)$oldRevision===(int)$r['revision'])continue; ?>
 <p class="notice">Esiti della revisione precedente <?= e((int)$oldRevision) ?>: <?php foreach($oldPhases as $phase=>$res): ?><?= e(SCHEDULE_PHASES[$phase].' — '.SCHEDULE_RESULTS[$res['outcome']].' ('.scheduleDate((int)$res['observed_at']).')') ?> · <?php endforeach; ?>verifica eventuale esecuzione del vecchio piano.</p>
 <?php endforeach; ?>
+<?php if(!$r['canceled']): ?><div class="schedule-actions"><a class="button secondary" href="override.php?event=<?= e($r['id']) ?>">Override / controllo evento</a></div><?php endif; ?>
 <?php if($canEdit): ?><div class="schedule-actions"><a class="button secondary" href="palinsesto.php?regia=<?= e($r['agent_id']) ?>&amp;edit=<?= e($r['id']) ?>">Modifica</a>
 <form method="post"><?= csrfField() ?><input type="hidden" name="agent" value="<?= e($r['agent_id']) ?>"><input type="hidden" name="id" value="<?= e($r['id']) ?>"><input type="hidden" name="revision" value="<?= e($r['revision']) ?>"><button class="danger" name="action" value="cancel" data-confirm="Annullare questa occorrenza? Verifica poi il sync dell’agent.">Annulla</button>
 <?php if($r['series_id']): ?><button class="ghost" name="action" value="cancel_series" data-confirm="Annullare questa e le successive occorrenze future modificabili?">Annulla successive</button><?php endif; ?></form></div><?php endif; ?>

@@ -5,8 +5,8 @@ const SCHEDULE_RESULTS=['ok'=>'Completato','failed'=>'Fallito','skipped'=>'Salta
 const SCHEDULE_CODES=['verified'=>'Stato verificato','already'=>'Già fermo / chiuso','not_allowed'=>'Condizioni di sicurezza non soddisfatte','connection'=>'OBS non raggiungibile','timeout'=>'Tempo scaduto','error'=>'Errore locale','changed'=>'Configurazione / istanza cambiata','disabled'=>'Nuovi avvii sospesi','expired'=>'Finestra di esecuzione scaduta','dependency'=>'Fase precedente non riuscita','lease'=>'Palinsesto non sufficientemente recente','manual'=>'Controllo manuale','canceled'=>'Evento annullato','not_owned'=>'Streaming o processo non riconosciuto come proprio','interrupted'=>'Esecuzione interrotta; nessun reinvio','keep_open'=>'OBS lasciato aperto','clock'=>'Orologio non verificato','conflict'=>'Altra diretta riservata'];
 function ensureScheduleSchema(): void {
     global $db;
-    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_schedule_state','sc_schedule_events','sc_schedule_results')")->fetchColumn();
-    if($n===3)return;
+    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_schedule_state','sc_schedule_events','sc_schedule_results','sc_override_state','sc_override_commands')")->fetchColumn();
+    if($n===5)return;
     foreach(explode(';',(string)file_get_contents(__DIR__.'/schedule_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
 }
 function scheduleId($v): bool {return is_string($v)&&preg_match('/^[0-9a-f]{32}$/D',$v)===1;}
@@ -83,3 +83,5 @@ function scheduleDate(int $epoch,string $format='d/m/Y H:i'): string {
     global $cfg;
     return (new DateTimeImmutable('@'.$epoch))->setTimezone(new DateTimeZone($cfg['timezone']))->format($format);
 }
+
+require_once __DIR__.'/schedule_override.php';

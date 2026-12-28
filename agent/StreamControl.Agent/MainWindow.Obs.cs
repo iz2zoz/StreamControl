@@ -33,6 +33,7 @@ public partial class MainWindow
         ObsSwitchRemoteBox.IsChecked=_obsSettings.RemoteSwitchEnabled;
         ObsSourceRemoteBox.IsChecked=_obsSettings.RemoteSourceEnabled;
         ObsRecordRemoteBox.IsChecked=_obsSettings.RemoteRecordEnabled;
+        ObsOverrideRemoteBox.IsChecked=_obsSettings.RemoteOverrideEnabled;
         _obsTimer.Interval=TimeSpan.FromSeconds(_obsSettings.RemoteSwitchEnabled?3:5);
         FillNetworkOptions(_obsSettings.NetworkId);
         MultiviewBox.IsChecked=_obsSettings.MultiviewEnabled;
@@ -167,7 +168,8 @@ public partial class MainWindow
             if(!int.TryParse(ObsPortBox.Text,out int port))throw new ArgumentException();
             var next=new ObsSettings(ObsPathBox.Text.Trim().Trim('"'),port,ObsPasswordBox.Password,ObsRemoteBox.IsChecked==true,(ObsNetworkBox.SelectedItem as NetworkOption)?.Id??"",ObsRemoteBox.IsChecked==true&&ObsSelectionRemoteBox.IsChecked==true,MultiviewBox.IsChecked==true,ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true,
                 ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true&&ObsSourceRemoteBox.IsChecked==true,
-                ObsRemoteBox.IsChecked==true&&ObsRecordRemoteBox.IsChecked==true);
+                ObsRemoteBox.IsChecked==true&&ObsRecordRemoteBox.IsChecked==true,
+                ObsRemoteBox.IsChecked==true&&ObsOverrideRemoteBox.IsChecked==true);
             if(!next.IsConfigured){
                 if(_obsSettings.RemoteEnabled&&ObsRemoteBox.IsChecked!=true){DisableRemoteObs();return;}
                 ObsSettingsText.Text="Indica un obs64.exe esistente, una porta valida e la password WebSocket.";return;
@@ -187,6 +189,9 @@ public partial class MainWindow
             if(next.RemoteRecordEnabled&&!_obsSettings.RemoteRecordEnabled&&MessageBox.Show(this,
                 "Consentire l’avvio e l’arresto remoto della registrazione locale OBS fuori dalle dirette riservate al palinsesto?",
                 "Registrazione remota",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsRecordRemoteBox.IsChecked=false;return;}
+            if(next.RemoteOverrideEnabled&&!_obsSettings.RemoteOverrideEnabled&&MessageBox.Show(this,
+                "Consentire agli operatori web di sospendere, anticipare o prolungare singoli eventi e fermare lo stream posseduto dal palinsesto?",
+                "Override remoto",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsOverrideRemoteBox.IsChecked=false;return;}
             if(next.MultiviewEnabled&&!_obsSettings.MultiviewEnabled&&MessageBox.Show(this,
                 "Consentire agli utenti autenticati di vedere miniature Program e Preview di questa regia?",
                 "Multiview",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){MultiviewBox.IsChecked=false;return;}
@@ -194,12 +199,12 @@ public partial class MainWindow
             ObsSettingsStore.Save(next);_obsSettings=next;
             ObsSelectionRemoteBox.IsChecked=next.RemoteSelectionEnabled;
             ObsSwitchRemoteBox.IsChecked=next.RemoteSwitchEnabled;
-            ObsSourceRemoteBox.IsChecked=next.RemoteSourceEnabled;ObsRecordRemoteBox.IsChecked=next.RemoteRecordEnabled;
+            ObsSourceRemoteBox.IsChecked=next.RemoteSourceEnabled;ObsRecordRemoteBox.IsChecked=next.RemoteRecordEnabled;ObsOverrideRemoteBox.IsChecked=next.RemoteOverrideEnabled;
             _obsTimer.Interval=TimeSpan.FromSeconds(next.RemoteSwitchEnabled?3:5);
             _lastStreamCounter=null;_lastNicCounter=null;_obsDetails=new();
             _obsSnapshot=new("blocked",RemoteEnabled:next.RemoteEnabled);_obsObserved=0;
             ObsSettingsText.Text="Configurazione salvata. Verifica lo stato OBS.";RefreshObs();
-            ScheduleObsProbe();
+            ScheduleObsProbe();_=SyncScheduleAsync();
             if(!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
         }catch{ObsSettingsText.Text="Configurazione non salvata. Controlla il percorso, la porta e i permessi.";}
     }
@@ -220,13 +225,13 @@ public partial class MainWindow
     }
     private void DisableRemoteObs()
     {
-        var next=_obsSettings with {RemoteEnabled=false,RemoteSelectionEnabled=false,RemoteSwitchEnabled=false,RemoteSourceEnabled=false,RemoteRecordEnabled=false};
+        var next=_obsSettings with {RemoteEnabled=false,RemoteSelectionEnabled=false,RemoteSwitchEnabled=false,RemoteSourceEnabled=false,RemoteRecordEnabled=false,RemoteOverrideEnabled=false};
         // Disable in memory first, even if an on-disk write fails.
-        _obsSettings=next;ObsRemoteBox.IsChecked=false;ObsSelectionRemoteBox.IsChecked=false;ObsSwitchRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;ObsRecordRemoteBox.IsChecked=false;
+        _obsSettings=next;ObsRemoteBox.IsChecked=false;ObsSelectionRemoteBox.IsChecked=false;ObsSwitchRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;ObsRecordRemoteBox.IsChecked=false;ObsOverrideRemoteBox.IsChecked=false;
         _obsTimer.Interval=TimeSpan.FromSeconds(5);
         _obsSnapshot=_obsSnapshot with {RemoteEnabled=false};RefreshObs();
         ObsSettingsStore.Save(next);
-        ObsSettingsText.Text="Controllo remoto disattivato. Un comando già in esecuzione non viene interrotto.";
+        ObsSettingsText.Text="Controllo remoto disattivato. Un comando già in esecuzione non viene interrotto.";_=SyncScheduleAsync();
         if(!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
     }
     private async void ObsCommand_Click(object sender,RoutedEventArgs e)

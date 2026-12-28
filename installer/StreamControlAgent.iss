@@ -4,7 +4,7 @@
 [Setup]
 AppId={{B1E4F048-D228-4355-B19C-728736367AC8}
 AppName=StreamControl Agent
-AppVersion=0.6.0
+AppVersion=0.7.0
 AppPublisher=IZ2ZOZ
 DefaultDirName={localappdata}\Programs\StreamControl Agent
 DefaultGroupName=StreamControl
@@ -12,7 +12,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist\installer
-OutputBaseFilename=StreamControl-Agent-0.6.0-win-x64-setup
+OutputBaseFilename=StreamControl-Agent-0.7.0-win-x64-setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

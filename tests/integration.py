@@ -553,6 +553,38 @@ new=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["t
 require(new["revision"]>snap["revision"] and next(x for x in new["events"] if x["id"]==event["id"])["canceled"],"explicit cancellation and revision")
 require("Esiti della revisione precedente" in owner.req(schedule_url,200),"old offline outcome remains visible")
 print("PASS: scheduler integration")
+# 0.7.0: authenticated, expiring override request and persistent receipt.
+override_start=(datetime.now(rome)+timedelta(minutes=45)).replace(second=0,microsecond=0)
+override_url="/palinsesto.php?regia="+obs_info["agent_id"]+"&from="+override_start.strftime("%Y-%m-%d")
+submit(owner,override_url,"create",**{**params,"title":"Override fixture","start":override_start.strftime("%Y-%m-%dT%H:%M"),"repeat":"none","until":""})
+status={"token":"0"*32,"remote":True,"current":None,"receipt":None}
+sync.update(revision=-1,day=0,results=[],override_status=status)
+ovsnap=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+oe=next(x for x in ovsnap["events"] if x["title"]=="Override fixture")
+sync.update(revision=ovsnap["revision"],day=ovsnap["day"])
+obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"])
+ovpage="/override.php?event="+oe["id"]
+submit(viewer,ovpage,"hold",expected=403,token=status["token"],revision=oe["revision"])
+denied=submit(owner,ovpage,"hold",expected=200,token="1"*32,revision=oe["revision"])
+require("stato cambiato" in denied,"stale override generation denied")
+submit(owner,ovpage,"hold",token=status["token"],revision=oe["revision"])
+cmd=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))["override_command"]
+require(cmd["event_id"]==oe["id"] and cmd["action"]=="hold" and cmd["expires_at"]>int(time.time()),"assigned override delivered")
+again=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))["override_command"]
+require(again["id"]==cmd["id"],"same durable request id until receipt")
+foreign_status={**status,"current":{"event_id":oe["id"],"revision":oe["revision"],"mode":"hold","at":int(time.time()),"until":0}}
+obs_agent.req("/schedule_api.php",400,body={**sync,"override_status":{**status,"current":{**foreign_status["current"],"mode":"invalid"}}},token=obs_info["token"])
+other_agent.req("/schedule_api.php",400,body={**sync,"agent_id":other_info["agent_id"],"override_status":foreign_status},token=other_info["token"])
+sync["override_status"]={**foreign_status,"token":"a"*32,"receipt":{"id":cmd["id"],"outcome":"accepted","code":"accepted"}}
+require(json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))["override_command"] is None,"receipt clears pending override")
+require("OVERRIDE ATTIVO" in owner.req(ovpage,200),"override state shown on web")
+require("OVERRIDE" in owner.req("/index.php",200),"override badge shown on dashboard")
+# Simulate a local release with a new generation (no repeat of old command).
+sync["override_status"]={"token":"b"*32,"remote":True,"current":None,"receipt":sync["override_status"]["receipt"]}
+require(json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))["override_command"] is None,"released override not replayed")
+sync.pop("override_status")
+print("PASS: scoped override queue, stale token, viewer authorization, receipt and publication")
+
 # Page permissions, moved setup actions, callback state and worker auth without real Google calls.
 yt_html=owner.req("/youtube.php",200)
 require("YouTube Live Manager" in yt_html and 'name="client_secret"' not in yt_html,"operational YouTube page without OAuth settings")

@@ -10,6 +10,7 @@
   <Compile Include="../../agent/StreamControl.Agent/ObsProtocol.cs" Link="ObsProtocol.cs"/>
   <Compile Include="../../agent/StreamControl.Agent/ObsSwitching.cs" Link="ObsSwitching.cs"/>
   <Compile Include="../../agent/StreamControl.Agent/ObsTelemetry.cs" Link="ObsTelemetry.cs"/>
+  <Compile Include="../../agent/StreamControl.Agent/ScheduleOverride.cs" Link="ScheduleOverride.cs"/>
   <Compile Include="../../agent/StreamControl.Agent/ScheduleModels.cs" Link="ScheduleModels.cs"/>
   <Compile Include="../../agent/StreamControl.Agent/ScheduleStore.cs" Link="ScheduleStore.cs"/>
  </ItemGroup>

@@ -27,7 +27,8 @@ internal sealed record PhaseResult(string EventId,int Revision,string Phase,stri
 }
 internal sealed record ScheduleState(
     int Revision=-1,int Day=0,long LastSync=0,long LeaseUntil=0,bool Enabled=false,
-    ScheduledEvent[]? Events=null,PhaseResult[]? Results=null,ScheduledEvent[]? PendingEvents=null)
+    ScheduledEvent[]? Events=null,PhaseResult[]? Results=null,ScheduledEvent[]? PendingEvents=null,
+    EventOverride? Override=null,string OverrideToken=OverrideRules.InitialToken,OverrideReceipt? OverrideReceipt=null)
 {
     [JsonIgnore] public ScheduledEvent[] Plan=>Events??[];
     [JsonIgnore] public PhaseResult[] Journal=>Results??[];
@@ -36,9 +37,14 @@ internal sealed record ScheduleState(
     internal ScheduleState Put(PhaseResult result)
         =>this with{Results=Journal.Where(r=>r.Key!=result.Key).Append(result).ToArray()};
     internal bool Reserved(ScheduledEvent e)
-        =>Result(e,"prepare") is {Outcome:"ok" or "running"}&&Result(e,"close") is null;
+        =>Override?.Matches(e)==true||Result(e,"prepare") is {Outcome:"ok" or "running"}&&Result(e,"close") is null;
     internal ScheduleState Recover(long now)
-        =>this with{Results=Journal.Select(r=>r.Outcome=="running"?r with{Outcome="uncertain",Code="interrupted",At=now,Sent=false,Proof=null}:r).ToArray()};
+    {
+        var next=this with{Results=Journal.Select(r=>r.Outcome=="running"?r with{Outcome="uncertain",Code="interrupted",At=now,Sent=false,Proof=null}:r).ToArray()};
+        if(Override is {} o&&Journal.Any(r=>r.EventId==o.EventId&&r.Revision==o.Revision&&r.Outcome=="running"))
+            next=OverrideRules.Change(next,o with{Mode="fault"});
+        return next;
+    }
 }
 internal sealed record ScheduleReply(
     [property:JsonPropertyName("agent_id")] string AgentId,
@@ -48,8 +54,9 @@ internal sealed record ScheduleReply(
     [property:JsonPropertyName("lease_until")] long LeaseUntil,
     [property:JsonPropertyName("events")] ScheduledEvent[]? Events,
     [property:JsonPropertyName("accepted")] string[] Accepted,
-    [property:JsonPropertyName("pending_events")] ScheduledEvent[]? PendingEvents=null);
-internal sealed record PhaseDecision(ScheduledEvent Event,string Phase,string? SkipCode=null);
+    [property:JsonPropertyName("pending_events")] ScheduledEvent[]? PendingEvents=null,
+    [property:JsonPropertyName("override_command")] OverrideRequest? OverrideCommand=null);
+internal sealed record PhaseDecision(ScheduledEvent Event,string Phase,string? SkipCode=null,bool OverrideTiming=false);
 internal static class ScheduleRules
 {
     internal static readonly string[] Phases=["prepare","start","stop","close"];
@@ -79,21 +86,26 @@ internal static class ScheduleRules
         if(reserved.Length>0){
             if(reserved.Length!=1||!streaming)return false;
             var e=reserved[0];
-            if(e.Canceled||state.Result(e,"start") is not {Outcome:"ok",Proof:{StreamStartedMs:not null}}||
-               state.Result(e,"stop") is not null||now<e.StreamAt||e.StopAt-now<=20)return false;
+            if(e.Canceled||state.Override?.Mode=="fault"||state.Result(e,"start") is not {Outcome:"ok",Proof:{StreamStartedMs:not null}}||
+               state.Result(e,"stop") is not null||(state.Override?.Matches(e)!=true&&now<e.StreamAt)||OverrideRules.Due(state,e,"stop")-now<=20)return false;
         }else if(!state.Enabled)return true;
         foreach(var e in state.Plan){
             if(e.Canceled)continue;
             var next=Phases.FirstOrDefault(p=>state.Result(e,p) is null);
-            if(next is not null&&e.Due(next)<=now+20)return false;
+            if(next is not null&&OverrideRules.Due(state,e,next)<=now+20)return false;
         }
         return true;
     }
     internal static PhaseDecision? Next(ScheduleState state,long now,bool clockOk)
     {
         if(!clockOk)return null;
+        // Explicit override phases take precedence, while other due occurrences
+        // still follow the ordinary conflict/safety rules.
+        if(state.Override is {} o&&state.Plan.FirstOrDefault(o.Matches) is {} selected&&OverrideRules.Next(state,selected,now) is {} forced)
+            return forced;
         // Stop/close of an earlier event always precede new preparation at the same instant.
         foreach(var e in state.Plan.OrderBy(x=>x.PrepareAt)){
+            if(state.Override?.Matches(e)==true)continue;
             foreach(var phase in Phases){
                 if(state.Result(e,phase) is not null)continue;
                 if(now<e.Due(phase))break;
@@ -134,11 +146,20 @@ internal static class ScheduleRules
         foreach(var old in state.Plan.Where(e=>state.Result(e,"start") is {Outcome:"ok" or "running" or "uncertain"}&&state.Result(e,"close") is null)){
             plan=plan.Where(e=>e.Id!=old.Id).Append(old).ToArray();
         }
+        if(state.Override is {} active&&state.Plan.FirstOrDefault(active.Matches) is {} held&&
+           !plan.Any(x=>x.Id==held.Id)&&!(reply.PendingEvents??[]).Any(x=>x.Id==held.Id))
+            plan=plan.Append(held).ToArray();
         var waiting=(reply.Events is null?state.Waiting:reply.PendingEvents??[]).Where(e=>!plan.Any(x=>x.Id==e.Id)).ToArray();
         var ack=reply.Accepted.ToHashSet(StringComparer.Ordinal);
-        return state with{Revision=reply.Revision,Day=reply.Day,LastSync=reply.ServerAt,LeaseUntil=clockOk?reply.LeaseUntil:0,
+        var next=state with{Revision=reply.Revision,Day=reply.Day,LastSync=reply.ServerAt,LeaseUntil=clockOk?reply.LeaseUntil:0,
             Events=plan.OrderBy(e=>e.PrepareAt).ToArray(),PendingEvents=waiting,
             Results=state.Journal.Select(r=>ack.Contains(r.Key)&&r.Outcome!="running"?r with{Sent=true}:r)
                 .Where(r=>!r.Sent||r.At>=localNow-35*86400||(r.Code=="manual"&&r.At>=localNow-366*86400)||plan.Any(e=>e.Id==r.EventId&&e.Revision==r.Revision)).ToArray()};
+        // A pre-start edit/cancellation cannot silently authorize a different
+        // revision. Freeze verified/possibly issued starts above; otherwise
+        // drop the stale override and pause new automatic starts for review.
+        if(next.Override is {} o&&!next.Plan.Any(x=>o.Matches(x)&&!x.Canceled))
+            next=OverrideRules.Change(next with{Enabled=false},null);
+        return next;
     }
 }

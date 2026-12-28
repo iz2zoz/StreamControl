@@ -70,7 +70,7 @@ public partial class MainWindow
         _scheduleSyncing=true;
         try{
             var t0=Stopwatch.GetTimestamp();
-            var reply=await _api.SyncScheduleAsync(credentials,_schedule,_stop.Token);
+            var reply=await _api.SyncScheduleAsync(credentials,_schedule,_stop.Token,RemoteOverrideAllowed());
             if(_closed||!ReferenceEquals(store,_scheduleStore)||!ReferenceEquals(credentials,_credentials)||_scheduleRevoked)return;
             long now=UtcNow();
             var elapsed=Stopwatch.GetElapsedTime(t0).TotalSeconds;
@@ -80,9 +80,10 @@ public partial class MainWindow
             _clockTick=Stopwatch.GetTimestamp();_clockWall=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var next=ScheduleRules.Merge(_schedule,reply,now,clockOk);
             if(SaveSchedule(next)){
+                HandleOverrideCommand(reply,clockOk);
                 _scheduleSyncMessage=clockOk?"Palinsesto sincronizzato.":"Orologio non allineato al server. Verifica NTP.";
-                if(reply.Events is not null){_scheduleSyncTimer.Stop();_scheduleSyncTimer.Interval=TimeSpan.FromSeconds(3);_scheduleSyncTimer.Start();}
-                else if(_scheduleSyncTimer.Interval!=TimeSpan.FromSeconds(30)){_scheduleSyncTimer.Stop();_scheduleSyncTimer.Interval=TimeSpan.FromSeconds(30);_scheduleSyncTimer.Start();}
+                var interval=TimeSpan.FromSeconds(reply.Events is not null||reply.OverrideCommand is not null?3:RemoteOverrideAllowed()?5:30);
+                if(_scheduleSyncTimer.Interval!=interval){_scheduleSyncTimer.Stop();_scheduleSyncTimer.Interval=interval;_scheduleSyncTimer.Start();}
             }
         }catch(ApiException ex) when(ex.Status==HttpStatusCode.Unauthorized){
             if(ReferenceEquals(store,_scheduleStore)&&ReferenceEquals(credentials,_credentials))RevokeSchedule();
@@ -115,7 +116,8 @@ public partial class MainWindow
             if(decision is null)return;
             var e=decision.Event;var phase=decision.Phase;
             if(decision.SkipCode is string skip){
-                if(!SaveSchedule(_schedule.Put(new(e.Id,e.Revision,phase,"skipped",skip,UtcNow()))))return;
+                var skipped=_schedule.Put(new(e.Id,e.Revision,phase,"skipped",skip,UtcNow()));
+                if(!SaveSchedule(OverrideRules.Complete(skipped,e,phase,"skipped",skip)))return;
                 continue;
             }
             // Fresh local authorization for new starts. Previously owned stops may
@@ -128,21 +130,25 @@ public partial class MainWindow
                 if(_closed)return;
                 // Snapshot/consent may have changed while awaiting the probe.
                 var fresh=ScheduleRules.Next(_schedule,UtcNow(),_scheduleClockOk);
-                if(fresh is null||fresh.Event.Id!=e.Id||fresh.Event.Revision!=e.Revision||fresh.Phase!=phase||fresh.SkipCode is not null)continue;
+                if(fresh is null||fresh.Event.Id!=e.Id||fresh.Event.Revision!=e.Revision||fresh.Phase!=phase||fresh.SkipCode is not null||fresh.OverrideTiming!=decision.OverrideTiming)continue;
                 if((phase is "prepare" or "start")&&(_scheduleRevoked||_blocked||_credentials is null))continue;
+                var overrideToken=_schedule.OverrideToken;
                 if(!SaveSchedule(_schedule.Put(new(e.Id,e.Revision,phase,"running","verified",UtcNow()))))return;
                 var prepared=_schedule.Result(e,"prepare")?.Proof;
                 var started=_schedule.Result(e,"start")?.Proof;
                 ObsActionText.Text="Palinsesto: "+e.Title+" · "+PhaseLabel(phase)+"…";
                 var outcome=await ObsController.ScheduledAsync(_obsSettings,e,phase,prepared,started,_stop.Token,
-                    ()=>!_closed&&!_scheduleRevoked&&!_blocked&&_scheduleClockOk&&!_scheduleFault&&_schedule.Enabled&&ScheduleRules.LeaseValid(_schedule,UtcNow()));
+                    ()=>!_closed&&!_scheduleRevoked&&!_blocked&&_scheduleClockOk&&!_scheduleFault&&_schedule.Enabled&&ScheduleRules.LeaseValid(_schedule,UtcNow()),
+                    decision.OverrideTiming,()=>!_closed&&!_scheduleFault&&_scheduleClockOk&&_schedule.OverrideToken==overrideToken&&
+                        _schedule.Override?.Matches(e)==true&&OverrideStillDue(e,phase));
                 if(_closed)return;
-                if(SaveSchedule(_schedule.Put(new(e.Id,e.Revision,phase,outcome.Outcome,outcome.Code,UtcNow(),outcome.Proof))))
+                var completed=_schedule.Put(new(e.Id,e.Revision,phase,outcome.Outcome,outcome.Code,UtcNow(),outcome.Proof));
+                if(SaveSchedule(OverrideRules.Complete(completed,e,phase,outcome.Outcome,outcome.Code)))
                     ObsActionText.Text="Palinsesto: "+e.Title+" · "+PhaseLabel(phase)+" — "+OutcomeLabel(outcome.Outcome);
                 await ObserveObsAsync();
                 _=SyncScheduleAsync();
             }catch{
-                if(!_closed)SaveSchedule(_schedule.Put(new(e.Id,e.Revision,phase,"uncertain","error",UtcNow())));
+                if(!_closed)SaveSchedule(OverrideRules.Complete(_schedule.Put(new(e.Id,e.Revision,phase,"uncertain","error",UtcNow())),e,phase,"uncertain","error"));
             }finally{_scheduleActionBusy=false;_obsBusy=false;if(!_closed){RefreshObs();RefreshScheduleUi();}}
             return;
         }
@@ -155,7 +161,7 @@ public partial class MainWindow
         "timeout"=>"tempo scaduto","error"=>"errore locale","changed"=>"stato/configurazione cambiati","disabled"=>"nuovi avvii sospesi",
         "expired"=>"finestra scaduta","dependency"=>"fase precedente non riuscita","lease"=>"cache scaduta","manual"=>"controllo manuale",
         "canceled"=>"annullato","not_owned"=>"istanza/stream non riconosciuto","interrupted"=>"riavvio, esito incerto","keep_open"=>"lasciato aperto",
-        "clock"=>"orologio non verificato","conflict"=>"regia riservata",_=>code};
+        "clock"=>"orologio non verificato","conflict"=>"regia riservata","accepted"=>"richiesta acquisita","busy"=>"regia occupata",_=>code};
     private void RefreshScheduleUi()
     {
         if(_closed||ScheduleEventList is null)return;
@@ -164,6 +170,12 @@ public partial class MainWindow
         ScheduleModeText.Text=_scheduleFault?"ERRORE CACHE — automazione bloccata":!available?"Non associato":
             !_scheduleClockOk?"OROLOGIO — automazione sospesa":_scheduleRevoked?"REVOCATO — nuovi avvii sospesi":
             _schedule.Enabled?(ScheduleRules.LeaseValid(_schedule,now)?"AUTO — nuovi avvii abilitati":"AUTO — cache scaduta, nessun nuovo avvio"):"MANUALE / PAUSA — nuovi avvii sospesi";
+        ScheduleModeText.Foreground=_schedule.Override is null
+            ?(System.Windows.Media.Brush)FindResource("AccentBrush"):System.Windows.Media.Brushes.Orange;
+        if(_schedule.Override is {} active){
+            var ev=_schedule.Plan.FirstOrDefault(active.Matches);
+            ScheduleModeText.Text+=" · OVERRIDE "+OverrideLabel(active.Mode)+" — "+(ev?.Title??active.EventId);
+        }
         ScheduleSyncText.Text=_scheduleSyncMessage+(_schedule.LastSync>0?"\nUltimo sync: "+LocalAt(_schedule.LastSync)+
             " · Revisione "+_schedule.Revision+(_schedule.LeaseUntil>0?" · nuovi avvii fino al "+LocalAt(_schedule.LeaseUntil):""):"");
         ScheduleToggleButton.Content=_schedule.Enabled?"Sospendi nuovi avvii":"Abilita automazione";
@@ -171,19 +183,20 @@ public partial class MainWindow
         ScheduleManualButton.IsEnabled=available&&!_scheduleActionBusy;
         ScheduleSyncButton.IsEnabled=available&&!_scheduleSyncing&&!_scheduleRevoked&&!_blocked;
         ScheduleSkipButton.IsEnabled=available&&!_scheduleActionBusy;
-        var next=_schedule.Plan.Where(e=>!e.Canceled).SelectMany(e=>ScheduleRules.Phases.Where(p=>_schedule.Result(e,p) is null).Select(p=>(Event:e,Phase:p,Due:e.Due(p)))).OrderBy(v=>v.Due).FirstOrDefault();
+        var next=_schedule.Plan.Where(e=>!e.Canceled).SelectMany(e=>ScheduleRules.Phases.Where(p=>_schedule.Result(e,p) is null).Select(p=>(Event:e,Phase:p,Due:OverrideRules.Due(_schedule,e,p)))).Where(v=>v.Due!=long.MaxValue).OrderBy(v=>v.Due).FirstOrDefault();
         ScheduleNextText.Text=next.Event is null?"Nessuna prossima operazione.":"Prossima: "+next.Event.Title+" · "+PhaseLabel(next.Phase)+" · "+LocalAt(next.Due)+
             (next.Due>now?" (tra "+TimeSpan.FromSeconds(next.Due-now).ToString(@"d\.hh\:mm\:ss")+")":" (scaduta/in corso)");
         var start=DateTimeOffset.Now.Date;
         int range=ScheduleRangeBox.SelectedIndex switch{0=>1,2=>30,_=>7};
         var from=new DateTimeOffset(start).ToUnixTimeSeconds();var to=new DateTimeOffset(start.AddDays(range)).ToUnixTimeSeconds();
-        var rows=_schedule.Plan.Concat(_schedule.Waiting).Where(e=>e.StartAt<to&&(e.EndAt>=from||_schedule.Reserved(e))).OrderBy(e=>e.StartAt).Select(e=>{
+        var rows=_schedule.Plan.Concat(_schedule.Waiting).Where(e=>(e.StartAt<to&&e.EndAt>=from)||_schedule.Reserved(e)).OrderBy(e=>e.StartAt).Select(e=>{
             bool pending=_schedule.Waiting.Any(x=>x.Id==e.Id);
             string phases=pending?"YouTube — broadcast in preparazione; nessun avvio autorizzato":string.Join("\n",ScheduleRules.Phases.Select(phase=>{
                 var r=_schedule.Result(e,phase);
-                return LocalAt(e.Due(phase),"dd/MM HH:mm")+"  "+PhaseLabel(phase)+" — "+OutcomeLabel(r?.Outcome)+(r is null?"":" ("+CodeLabel(r.Code)+")");
+                long due=r?.At??OverrideRules.Due(_schedule,e,phase);
+                return (due==long.MaxValue?"Sospeso":LocalAt(due,"dd/MM HH:mm"))+"  "+PhaseLabel(phase)+" — "+OutcomeLabel(r?.Outcome)+(r is null?"":" ("+CodeLabel(r.Code)+")");
             }));
-            return new ScheduleRow(e.Id,e.Revision,LocalAt(e.StartAt,"dd/MM/yyyy HH:mm")+" – "+LocalAt(e.EndAt,"dd/MM HH:mm")+"  "+e.Title+(e.Canceled?" · ANNULLATO":"")+
+            return new ScheduleRow(e.Id,e.Revision,LocalAt(e.StartAt,"dd/MM/yyyy HH:mm")+" – "+LocalAt(e.EndAt,"dd/MM HH:mm")+"  "+e.Title+(e.Canceled?" · ANNULLATO":"")+(_schedule.Override?.Matches(e)==true?" · OVERRIDE "+OverrideLabel(_schedule.Override.Mode):"")+
                 "\n"+e.Profile+" · "+e.Collection+"\n"+phases);
         }).ToArray();
         if(ScheduleEventList.ItemsSource is not ScheduleRow[] previous||!previous.SequenceEqual(rows)){
@@ -191,6 +204,7 @@ public partial class MainWindow
             ScheduleEventList.ItemsSource=rows;
             if(selected is not null)ScheduleEventList.SelectedItem=rows.FirstOrDefault(r=>r.Id==selected.Id&&r.Revision==selected.Revision);
         }
+        RefreshOverrideButtons();
     }
     private async void ScheduleSync_Click(object sender,RoutedEventArgs e)=>await SyncScheduleAsync();
     private async void ScheduleToggle_Click(object sender,RoutedEventArgs e)
@@ -208,11 +222,12 @@ public partial class MainWindow
         foreach(var ev in state.Plan.Where(e=>state.Reserved(e)||state.Result(e,"start") is {Outcome:"ok" or "uncertain"}&&state.Result(e,"close") is null).ToArray())
             foreach(var p in ScheduleRules.Phases)
                 if(state.Result(ev,p) is null)state=state.Put(new(ev.Id,ev.Revision,p,"skipped","manual",UtcNow()));
+        if(state.Override is not null)state=OverrideRules.Change(state,null);
         if(SaveSchedule(state)){RefreshObs();RefreshScheduleUi();await SyncScheduleAsync();}
     }
     private async void ScheduleSkip_Click(object sender,RoutedEventArgs e)
     {
-        if(_scheduleActionBusy||ScheduleEventList.SelectedItem is not ScheduleRow row)return;
+        if(_scheduleActionBusy||_obsBusy||ScheduleEventList.SelectedItem is not ScheduleRow row)return;
         var ev=_schedule.Plan.Concat(_schedule.Waiting).FirstOrDefault(x=>x.Id==row.Id&&x.Revision==row.Revision);
         if(ev is null||_schedule.Result(ev,"start") is {Outcome:"ok" or "running" or "uncertain"}){
             MessageBox.Show(this,"Evento già avviato o incerto. Usa il passaggio a controllo manuale.");return;
@@ -220,6 +235,7 @@ public partial class MainWindow
         if(MessageBox.Show(this,"Saltare questa occorrenza sulla macchina? L'annullamento è locale e verrà riportato negli esiti.","Palinsesto",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes)return;
         var state=_schedule;
         foreach(var p in ScheduleRules.Phases)if(state.Result(ev,p) is null)state=state.Put(new(ev.Id,ev.Revision,p,"skipped","manual",UtcNow()));
+        if(state.Override?.Matches(ev)==true)state=OverrideRules.Change(state,null);
         if(SaveSchedule(state)){RefreshObs();RefreshScheduleUi();await SyncScheduleAsync();}
     }
 }

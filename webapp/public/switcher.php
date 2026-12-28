@@ -3,13 +3,20 @@ declare(strict_types=1);
 require dirname(__DIR__).'/private/bootstrap.php';
 require dirname(__DIR__).'/private/accounts.php';
 require dirname(__DIR__).'/private/view.php';
-requireAccountsSchema();sessionInit();$user=requireUser();
+require dirname(__DIR__).'/private/schedule.php';
+requireAccountsSchema();sessionInit();$user=requireUser();ensureScheduleSchema();
 $agents=q('SELECT id,label,hostname FROM sc_agents WHERE revoked_at IS NULL ORDER BY label,id')->fetchAll();
 $id=$_GET['agent']??($agents[0]['id']??'');
 if(!is_string($id)||($id!==''&&!in_array($id,array_column($agents,'id'),true))){
     http_response_code(404);exit('Regia non trovata.');
 }
 $selected=null;foreach($agents as $a)if($a['id']===$id)$selected=$a;
+$controlEvent=null;
+if($selected){
+    $ov=overrideDecode(overrideState($id)['current_json']??null);
+    if($ov)$controlEvent=$ov['event_id'];
+    else $controlEvent=q('SELECT id FROM sc_schedule_events WHERE agent_id=? AND canceled=0 AND prepare_at<=? AND close_at>=? ORDER BY prepare_at LIMIT 1',[$id,time()+7200,time()])->fetchColumn();
+}
 pageStart('Regia live',true);
 ?>
 <div class="heading"><div><h1>Regia live</h1><p>Controllo encoder, scene e sorgenti OBS</p></div><div class="page-actions"><?php if($selected): ?><a class="button secondary" href="obs.php?agent=<?= e($id) ?>">Stato OBS</a><?php endif; ?><a class="button secondary" href="multiview.php">Multiview</a></div></div>
@@ -27,7 +34,7 @@ pageStart('Regia live',true);
 <p class="muted switch-meta" id="sw-frames">Miniature non disponibili</p>
 </section>
 <section class="panel setup-next">
- <div class="section-head switch-head"><h2>Streaming e registrazione</h2></div>
+ <div class="section-head switch-head"><h2>Streaming e registrazione</h2><?php if($controlEvent): ?><a class="button secondary" href="override.php?event=<?= e($controlEvent) ?>"><?= !empty($ov)?'Override attivo':'Override evento' ?></a><?php else: ?><a class="button secondary" href="palinsesto.php?regia=<?= e($id) ?>">Palinsesto</a><?php endif; ?></div>
  <div class="switch-output-grid">
   <div><h3>Streaming <span id="sw-stream-state" class="badge stale">—</span></h3>
    <div class="switch-output-actions"><button type="button" id="sw-start-stream" disabled>Avvia streaming</button><button type="button" id="sw-stop-stream" class="danger" disabled>Termina streaming</button></div></div>
@@ -62,5 +69,5 @@ pageStart('Regia live',true);
 </section>
 </div>
 <noscript><p>Abilita JavaScript per utilizzare la regia live.</p></noscript>
-<script src="assets/switcher.js?v=0.6.0" defer></script>
+<script src="assets/switcher.js?v=0.7.0" defer></script>
 <?php endif; pageEnd(); ?>

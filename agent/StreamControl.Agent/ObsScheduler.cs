@@ -14,23 +14,24 @@ internal static partial class ObsController
         return ObsCatalog.ReadName(p,"currentProfileName")==e.Profile&&ObsCatalog.ReadName(c,"currentSceneCollectionName")==e.Collection;
     }
     private static ScheduledOutcome Translate(ObsOutcome outcome)=>new(outcome.Outcome=="uncertain"?"uncertain":"failed",outcome.Code);
-    internal static async Task<ScheduledOutcome> ScheduledAsync(ObsSettings settings,ScheduledEvent ev,string phase,ScheduleProof? prepared,ScheduleProof? started,CancellationToken ct,Func<bool> allowNew)
+    internal static async Task<ScheduledOutcome> ScheduledAsync(ObsSettings settings,ScheduledEvent ev,string phase,ScheduleProof? prepared,ScheduleProof? started,CancellationToken ct,Func<bool> allowNew,bool overrideTiming=false,Func<bool>? allowOverride=null)
     {
         if(!settings.IsConfigured||!ScheduleRules.Valid(ev))return new("failed","not_allowed");
         bool submitted=false;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        int seconds=phase=="prepare"?(int)Math.Clamp(ev.StreamAt-now-5,1,115):phase=="start"?25:40;
+        int seconds=phase=="prepare"?(overrideTiming?115:(int)Math.Clamp(ev.StreamAt-now-5,1,115)):phase=="start"?25:40;
+        bool OverrideAllowed()=>!overrideTiming||allowOverride?.Invoke()==true;
         limit.CancelAfter(TimeSpan.FromSeconds(seconds));
         var token=limit.Token;
         try{
             if(phase=="prepare"){
-                if(!allowNew())return new("skipped","disabled");
+                if(!allowNew()||!OverrideAllowed())return new("skipped","disabled");
                 ProcessStamp stamp;bool opened=false;
                 using(var existing=Find(settings)){
                     if(existing is null){
                         token.ThrowIfCancellationRequested();
-                        if(!allowNew())return new("skipped","disabled");
+                        if(!allowNew()||!OverrideAllowed())return new("skipped","disabled");
                         using var launched=Process.Start(new ProcessStartInfo(settings.Executable){
                             WorkingDirectory=Path.GetDirectoryName(settings.Executable)!,UseShellExecute=false
                         });
@@ -52,10 +53,10 @@ internal static partial class ObsController
                 }
                 // SetCurrentProfile and SetCurrentSceneCollection each recheck idle outputs
                 // and verify the actual selected value. A process stamp constrains the calls.
-                if(!allowNew())return new("skipped","disabled");
+                if(!allowNew()||!OverrideAllowed())return new("skipped","disabled");
                 var p=await ExecuteAsync(settings,"set_profile",token,ev.Profile,stamp);
                 if(p.Outcome!="success")return Translate(p);
-                if(!allowNew())return new("skipped","disabled");
+                if(!allowNew()||!OverrideAllowed())return new("skipped","disabled");
                 var c=await ExecuteAsync(settings,"set_collection",token,ev.Collection,stamp);
                 if(c.Outcome!="success")return Translate(c);
                 using var process=Find(settings);
@@ -73,9 +74,9 @@ internal static partial class ObsController
                     if(!await MatchesConfiguration(ws,ev,token)||!Idle(await ReadAsync(settings,ws,token))||!SameProcess(current,prepared.Process))
                         return new("failed","changed");
                     token.ThrowIfCancellationRequested();
-                    if(!allowNew())return new("skipped","disabled");
+                    if(!allowNew()||!OverrideAllowed())return new("skipped","disabled");
                     long issued=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    if(issued/1000<ev.StreamAt||issued/1000>ev.StreamAt+60||issued/1000>=ev.StopAt)return new("skipped","expired");
+                    if(!overrideTiming&&(issued/1000<ev.StreamAt||issued/1000>ev.StreamAt+60||issued/1000>=ev.StopAt))return new("skipped","expired");
                     submitted=true;
                     await ws.RequestAsync("StartStream",token);
                     while(!token.IsCancellationRequested){
@@ -100,14 +101,16 @@ internal static partial class ObsController
                     if(data.GetProperty("outputReconnecting").GetBoolean()||duration is not long d||Math.Abs(measured-d-origin)>5000||!SameProcess(current,prepared.Process))
                         return new("skipped","not_owned");
                     token.ThrowIfCancellationRequested();
-                    if(measured/1000<ev.StopAt||measured/1000>ev.StopAt+300)return new("skipped","expired");
+                    if(!OverrideAllowed())return new("skipped","changed");
+                    if(!overrideTiming&&(measured/1000<ev.StopAt||measured/1000>ev.StopAt+300))return new("skipped","expired");
                     submitted=true;await ws.RequestAsync("StopStream",token);
                 }else if(phase=="close"){
                     if(!prepared.Opened||!ev.CloseObs)return new("skipped","keep_open");
                     if(!Idle(await ReadAsync(settings,ws,token))||!SameProcess(current,prepared.Process))return new("skipped","not_owned");
                     token.ThrowIfCancellationRequested();
                     long instant=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    if(instant<ev.CloseAt||instant>ev.CloseAt+120)return new("skipped","expired");
+                    if(!OverrideAllowed())return new("skipped","changed");
+                    if(!overrideTiming&&(instant<ev.CloseAt||instant>ev.CloseAt+120))return new("skipped","expired");
                     submitted=true;if(!current.CloseMainWindow())return new("failed","not_allowed");
                 }else return new("failed","not_allowed");
             }

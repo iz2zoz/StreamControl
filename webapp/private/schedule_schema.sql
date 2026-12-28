@@ -40,3 +40,31 @@ CREATE TABLE IF NOT EXISTS sc_schedule_results (
  PRIMARY KEY(event_id,revision,phase),
  FOREIGN KEY(event_id) REFERENCES sc_schedule_events(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_override_state (
+ agent_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ token CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ remote_enabled TINYINT NOT NULL DEFAULT 0,
+ current_json TEXT NULL,
+ synced_at DATETIME NOT NULL,
+ FOREIGN KEY(agent_id) REFERENCES sc_agents(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_override_commands (
+ id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ agent_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ event_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ revision INT UNSIGNED NOT NULL,
+ expected_token CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ action VARCHAR(16) CHARACTER SET ascii NOT NULL,
+ minutes INT UNSIGNED NOT NULL,
+ expires_at BIGINT NOT NULL,
+ status VARCHAR(16) CHARACTER SET ascii NOT NULL DEFAULT 'queued',
+ code VARCHAR(32) CHARACTER SET ascii NULL,
+ created_at DATETIME NOT NULL,
+ updated_at DATETIME NOT NULL,
+ INDEX(agent_id,status,expires_at),
+ INDEX(event_id,created_at),
+ FOREIGN KEY(agent_id) REFERENCES sc_agents(id),
+ FOREIGN KEY(event_id) REFERENCES sc_schedule_events(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -117,6 +117,7 @@ if ($view === 'audit'): ?>
 </tbody></table></div>
 <?php else:
 ensureScheduleSchema();
+$activeOverrides=[];foreach(q("SELECT agent_id,current_json FROM sc_override_state WHERE current_json IS NOT NULL")->fetchAll() as $o)if($v=overrideDecode($o['current_json']))$activeOverrides[$o['agent_id']]=$v;
 $nextEvents=[];
 foreach(q('SELECT id,agent_id,title,start_at,prepare_at FROM sc_schedule_events WHERE canceled=0 AND close_at>=? ORDER BY prepare_at,id',[time()])->fetchAll() as $ev)
     if(!isset($nextEvents[$ev['agent_id']]))$nextEvents[$ev['agent_id']]=$ev;
@@ -141,6 +142,7 @@ $obsRecent=!$a['revoked_at']&&$a['obs_updated_at']&&strtotime($a['obs_updated_at
 $d=$obsRecent?obsDecodeDetails(['payload'=>$a['obs_payload'],'updated_at'=>$a['details_updated_at']]):null;
 $health=obsHealth($obsRecent?$a['obs_state']:'unknown',$d);
 ?><tr><td><strong><?= e($a['label']) ?></strong><small><?= e($a['hostname']) ?></small>
+<?php if(!$a['revoked_at']&&isset($activeOverrides[$a['id']])): $ov=$activeOverrides[$a['id']]; ?><small><a class="badge stale" href="override.php?event=<?= e($ov['event_id']) ?>">OVERRIDE · <?= e(OVERRIDE_MODES[$ov['mode']]) ?></a></small><?php endif; ?>
 <?php if(!$a['revoked_at']&&isset($nextEvents[$a['id']])): $next=$nextEvents[$a['id']]; ?><small><a href="palinsesto.php?regia=<?= e($a['id']) ?>&amp;from=<?= e(scheduleDate((int)$next['start_at'],'Y-m-d')) ?>"><?= e($next['title']) ?> · <?= e(scheduleDate((int)$next['start_at'])) ?></a></small><?php endif; ?></td>
 <td><span class="badge <?= e($a['status']) ?>"><?= e($labels[$a['status']]) ?></span></td><td><a href="obs.php?agent=<?= e($a['id']) ?>"><?= $obsRecent?e(OBS_STATES[$a['obs_state']]??'Sconosciuto'):'Non verificato' ?></a>
 <?php if($d&&$d['profile']!==null): ?><small><?= e($d['profile']) ?></small><?php endif; ?>

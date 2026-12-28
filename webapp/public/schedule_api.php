@@ -18,6 +18,11 @@ if(!q('SELECT id FROM sc_agents WHERE id=? AND token_hash=? AND revoked_at IS NU
 $revision=$body['revision']??null;$day=$body['day']??0;$enabled=$body['enabled']??null;$results=$body['results']??[];
 if(!is_int($revision)||$revision< -1||$revision>2147483647||!is_int($day)||$day<0||!is_bool($enabled)||!is_array($results)||!array_is_list($results)||count($results)>96)
     scheduleReply(400,['error'=>'invalid_sync']);
+$override=null;
+if(array_key_exists('override_status',$body)){
+    $override=overrideNormalize($body['override_status']);
+    if($override===null)scheduleReply(400,['error'=>'invalid_override']);
+}
 $clean=[];
 foreach($results as $r){$v=scheduleResultNormalize($r);if(!$v)scheduleReply(400,['error'=>'invalid_result']);$clean[]=$v;}
 ensureYoutubeSchema();
@@ -50,6 +55,11 @@ try{
     }
     q('UPDATE sc_schedule_state SET ack_revision=?,synced_at=UTC_TIMESTAMP(),enabled=? WHERE agent_id=?',
         [$revision>=0&&$revision<=$rev?$revision:null,(int)$enabled,$id]);
+    $command=null;
+    if($override!==null){
+        try{$command=overrideSync($id,$override,$now,$rev===$revision&&$today===$day);}
+        catch(DomainException){$db->rollBack();scheduleReply(400,['error'=>'invalid_override_scope']);}
+    }
     $db->commit();
-    scheduleReply(200,['agent_id'=>$id,'revision'=>$rev,'day'=>$today,'server_at'=>$now,'lease_until'=>$now+86400,'events'=>$events,'pending_events'=>$pending,'accepted'=>$ack]);
+    scheduleReply(200,['agent_id'=>$id,'revision'=>$rev,'day'=>$today,'server_at'=>$now,'lease_until'=>$now+86400,'events'=>$events,'pending_events'=>$pending,'accepted'=>$ack,'override_command'=>$command]);
 }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}

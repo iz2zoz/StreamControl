@@ -33,7 +33,7 @@ internal sealed class ScheduleStore : IDisposable
         if(cmd.ExecuteScalar() is not string json)return new();
         if(json.Length>10_000_000)throw new InvalidDataException("Cache palinsesto troppo grande.");
         var state=JsonSerializer.Deserialize<ScheduleState>(json)??throw new InvalidDataException("Cache palinsesto non valida.");
-        if(!state.Plan.All(ScheduleRules.Valid)||!state.Waiting.All(ScheduleRules.Valid)||state.Waiting.Any(e=>e.Canceled)||
+        if(!OverrideRules.Hex(state.OverrideToken)||state.Override is {} o&&(!OverrideRules.Valid(o)||!state.Plan.Any(o.Matches))||!state.Plan.All(ScheduleRules.Valid)||!state.Waiting.All(ScheduleRules.Valid)||state.Waiting.Any(e=>e.Canceled)||
             state.Plan.Concat(state.Waiting).Select(e=>e.Id).Distinct().Count()!=state.Plan.Length+state.Waiting.Length)
             throw new InvalidDataException("Cache palinsesto non valida.");
         return state;

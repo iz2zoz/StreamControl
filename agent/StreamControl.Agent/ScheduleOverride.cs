@@ -1,0 +1,134 @@
+using System.Text.Json.Serialization;
+
+namespace StreamControl.Agent;
+internal sealed record EventOverride(
+    [property:JsonPropertyName("event_id")] string EventId,
+    [property:JsonPropertyName("revision")] int Revision,
+    [property:JsonPropertyName("mode")] string Mode,
+    [property:JsonPropertyName("at")] long At,
+    [property:JsonPropertyName("until")] long Until=0)
+{
+    internal bool Matches(ScheduledEvent e)=>EventId==e.Id&&Revision==e.Revision;
+}
+internal sealed record OverrideRequest(
+    [property:JsonPropertyName("id")] string Id,
+    [property:JsonPropertyName("event_id")] string EventId,
+    [property:JsonPropertyName("revision")] int Revision,
+    [property:JsonPropertyName("action")] string Action,
+    [property:JsonPropertyName("minutes")] int Minutes,
+    [property:JsonPropertyName("expected")] string Expected,
+    [property:JsonPropertyName("expires_at")] long ExpiresAt);
+internal sealed record OverrideReceipt(
+    [property:JsonPropertyName("id")] string Id,
+    [property:JsonPropertyName("outcome")] string Outcome,
+    [property:JsonPropertyName("code")] string Code);
+internal static class OverrideRules
+{
+    internal const string InitialToken="00000000000000000000000000000000";
+    internal static bool Hex(string? value)=>value is {Length:32}&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    internal static bool Valid(EventOverride o)=>Hex(o.EventId)&&o.Revision>0&&o.Mode is ("hold" or "start" or "rearm" or "extend" or "stop" or "fault")&&
+        o.At>=946684800&&o.At<=4102444800&&o.Until>=0&&o.Until<=4102444800;
+    internal static bool ActionValid(string action,int minutes)=>action is ("hold" or "start_now" or "stop_now" or "resume")?minutes==0:
+        action=="extend"&&minutes is >=0 and <=720;
+    internal static ScheduleState Change(ScheduleState state,EventOverride? o)
+        =>state with{Override=o,OverrideToken=Guid.NewGuid().ToString("N")};
+    // Change the event's execution plan, not the timestamped original broadcast.
+    // No command may claim an already-running but unverified OBS output.
+    internal static (ScheduleState State,string Code) Apply(ScheduleState state,ScheduledEvent e,string action,int minutes,long now,bool clockOk)
+    {
+        if(!clockOk||!ActionValid(action,minutes)||e.Canceled||!state.Plan.Any(x=>x.Id==e.Id&&x.Revision==e.Revision))
+            return (state,"not_allowed");
+        var o=state.Override;
+        if(o is not null&&!o.Matches(e)||state.Plan.Any(x=>x.Id!=e.Id&&state.Reserved(x)))return (state,"conflict");
+        var prep=state.Result(e,"prepare");var start=state.Result(e,"start");var stop=state.Result(e,"stop");
+        if(state.Result(e,"close") is not null||stop is not null||o?.Mode=="fault"||
+           prep is not null&&prep is not {Outcome:"ok",Proof:not null}||
+           start is not null&&start is not {Outcome:"ok",Proof:{StreamStartedMs:not null}})return (state,"not_owned");
+        bool live=start is not null;
+        if(!live&&now<e.PrepareAt-7200)return (state,"expired");
+        if(!live&&o is null&&now>=e.StopAt)return (state,"expired");
+        var next=new EventOverride(e.Id,e.Revision,"hold",now);
+        switch(action){
+            case "hold":
+                if(live)return (state,"not_allowed");
+                break;
+            case "start_now":
+                if(live||!state.Enabled||!ScheduleRules.LeaseValid(state,now))return (state,"not_allowed");
+                // Early start keeps scheduled end. A late start preserves the original
+                // planned encoder duration by moving stop by the delay.
+                next=next with{Mode="start",Until=Math.Max(e.StopAt+Math.Max(0,now-e.StreamAt),now+180+Math.Min(60,e.StopAt-e.StreamAt))};
+                break;
+            case "extend":
+                if(!live)return (state,"not_owned");
+                long baseStop=Math.Max(now,Math.Max(e.StopAt,o?.Until??0));
+                next=next with{Mode="extend",Until=minutes==0?0:baseStop+minutes*60L};
+                break;
+            case "stop_now":
+                if(!live)return (state,"not_owned");
+                next=next with{Mode="stop",Until=now};
+                break;
+            case "resume":
+                if(o is null)return (state,"not_allowed");
+                if(live&&now>=e.StopAt)next=next with{Mode="stop",Until=now};
+                else if(!live&&now>=e.PrepareAt){
+                    if(!state.Enabled||!ScheduleRules.LeaseValid(state,now))return (state,"not_allowed");
+                    if(prep is not null&&now<e.StreamAt)return (Change(state,null),"accepted");
+                    if(prep is null&&now<e.StreamAt){
+                        // Prepare now, but retain the planned start if still in the future.
+                        next=next with{Mode="rearm",Until=e.StopAt};
+                    }else next=next with{Mode="start",Until=Math.Max(e.StopAt+Math.Max(0,now-e.StreamAt),now+180+Math.Min(60,e.StopAt-e.StreamAt))};
+                }else return (Change(state,null),"accepted");
+                break;
+            default:return (state,"not_allowed");
+        }
+        if(!Valid(next))return(state,"expired");
+        return (Change(state,next),"accepted");
+    }
+    // A held occurrence remains reserved even before preparation. The other
+    // occurrences are not shifted, and their due prepares are rejected as conflicts.
+    internal static long Due(ScheduleState s,ScheduledEvent e,string phase)
+    {
+        if(s.Override is not { } o||!o.Matches(e))return e.Due(phase);
+        if(o.Mode is "hold" or "fault")return long.MaxValue;
+        if(phase=="prepare"&&o.Mode is ("start" or "rearm"))return o.At;
+        if(phase=="start"&&o.Mode is ("start" or "rearm"))return o.Mode=="rearm"?Math.Max(o.At,e.StreamAt):o.At;
+        if(phase=="stop")return o.Until==0?long.MaxValue:o.Until;
+        if(phase=="close")return s.Result(e,"stop") is {Outcome:"ok"} stopped?
+            stopped.At+(e.CloseAt-e.StopAt):long.MaxValue;
+        return e.Due(phase);
+    }
+    internal static PhaseDecision? Next(ScheduleState s,ScheduledEvent e,long now)
+    {
+        if(s.Override is not {} o||!o.Matches(e)||o.Mode is "hold" or "fault")return null;
+        foreach(var phase in ScheduleRules.Phases){
+            if(s.Result(e,phase) is not null)continue;
+            long due=Due(s,e,phase);
+            if(now<due)return null;
+            string? skip=null;
+            if(phase is "prepare" or "start"){
+                if(o.Mode is not ("start" or "rearm")||now>due+180||now>=o.Until)skip="expired";
+                else if(!s.Enabled)skip="disabled";
+                else if(!ScheduleRules.LeaseValid(s,now))skip="lease";
+                else if(phase=="start"&&s.Result(e,"prepare") is not {Outcome:"ok",Proof:not null})skip="dependency";
+            }else if(phase=="stop"){
+                if(s.Result(e,"start") is not {Outcome:"ok",Proof:{StreamStartedMs:not null}})skip="dependency";
+                else if(now>due+(o.Mode=="stop"?60:300))skip="expired";
+            }else{
+                if(!e.CloseObs||s.Result(e,"prepare")?.Proof?.Opened!=true)skip="keep_open";
+                else if(s.Result(e,"stop") is not {Outcome:"ok"})skip="dependency";
+                else if(now>due+120)skip="expired";
+            }
+            return new(e,phase,skip,true);
+        }
+        return null;
+    }
+    internal static ScheduleState Complete(ScheduleState s,ScheduledEvent e,string phase,string outcome,string code)
+    {
+        if(s.Override is not {} o||!o.Matches(e))return s;
+        if(phase=="close"&&(outcome=="ok"||code=="keep_open"))return Change(s,null);
+        if(outcome!="ok")return Change(s,o with{Mode="fault"});
+        if(phase=="start"&&o.Mode is ("start" or "rearm")&&s.Result(e,"start") is {} started)
+            return Change(s,o with{Until=e.StopAt+Math.Max(0,(started.Proof?.StreamStartedMs/1000??started.At)-e.StreamAt)});
+        return s;
+    }
+}

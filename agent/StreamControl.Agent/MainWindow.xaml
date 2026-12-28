@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.6.0 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.7.0 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -118,6 +118,7 @@
         <CheckBox x:Name="ObsSelectionRemoteBox" Content="Consenti anche il cambio remoto di profilo e raccolta scene" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
         <CheckBox x:Name="ObsSwitchRemoteBox" Content="Consenti switching remoto anche durante le dirette" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
         <CheckBox x:Name="ObsSourceRemoteBox" Content="Consenti mostra/nascondi sorgenti (richiede switching remoto)" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
+        <CheckBox x:Name="ObsOverrideRemoteBox" Content="Consenti override remoto del palinsesto" Foreground="{StaticResource TextBrush}" Margin="0,0,0,8"/>
         <CheckBox x:Name="ObsRecordRemoteBox" Content="Consenti avvio/stop remoto della registrazione" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
         <Button Click="DisableRemoteSwitch_Click" Content="Disattiva solo switching remoto" HorizontalAlignment="Left" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
         <CheckBox x:Name="MultiviewBox" Content="Consenti miniature Program e Preview nella Multiview centrale" Foreground="{StaticResource TextBrush}" Margin="0,0,0,8"/>
@@ -159,12 +160,28 @@
          <ComboBox x:Name="ScheduleRangeBox" DockPanel.Dock="Right" Width="140" MinHeight="36" AutomationProperties.Name="Periodo palinsesto"/>
          <TextBlock Text="Eventi di questa regia" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
-        <ListBox x:Name="ScheduleEventList" Background="#0F1B29" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource LineBrush}" MaxHeight="390" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox x:Name="ScheduleEventList" SelectionChanged="OverrideSelection_Changed" Background="#0F1B29" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource LineBrush}" MaxHeight="390" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
          <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Padding" Value="7"/>
           <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="RowBorder" Background="#18283B" BorderBrush="#35465C" BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="RowBorder" Property="Background" Value="#2C5360"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
          </Style></ListBox.ItemContainerStyle>
          <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Foreground="{StaticResource TextBrush}" Padding="6"/></DataTemplate></ListBox.ItemTemplate>
         </ListBox>
+        <TextBlock Text="Override dell’evento selezionato" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,6"/>
+        <TextBlock Text="Le fasi dell’evento cambiano solo dopo conferma. La regia resta riservata; un evento successivo sovrapposto non può partire." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,8"/>
+        <WrapPanel>
+         <Button x:Name="OverrideHoldButton" Tag="hold" Click="Override_Click" IsEnabled="False" Content="Sospendi avvio" Background="#614923" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+         <Button x:Name="OverrideStartButton" Tag="start_now" Click="Override_Click" IsEnabled="False" Content="Avvia ora" Margin="0,0,8,8"/>
+         <Button x:Name="OverrideStopButton" Tag="stop_now" Click="Override_Click" IsEnabled="False" Content="Termina ora" Background="#653442" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+         <Button x:Name="OverrideResumeButton" Tag="resume" Click="Override_Click" IsEnabled="False" Content="Ripristina auto" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+        </WrapPanel>
+        <WrapPanel>
+         <ComboBox x:Name="OverrideMinutesBox" SelectionChanged="OverrideSelection_Changed" SelectedIndex="1" MinWidth="145" Margin="0,0,8,8">
+          <ComboBoxItem Tag="0">Indeterminato</ComboBoxItem><ComboBoxItem Tag="15">15 minuti</ComboBoxItem>
+          <ComboBoxItem Tag="30">30 minuti</ComboBoxItem><ComboBoxItem Tag="60">60 minuti</ComboBoxItem>
+          <ComboBoxItem Tag="120">120 minuti</ComboBoxItem>
+         </ComboBox>
+         <Button x:Name="OverrideExtendButton" Tag="extend" Click="Override_Click" IsEnabled="False" Content="Prolunga diretta" Background="#614923" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+        </WrapPanel>
         <Button x:Name="ScheduleSkipButton" Click="ScheduleSkip_Click" Content="Salta evento selezionato" Background="#34465E" Foreground="{StaticResource TextBrush}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
        </StackPanel>
       </Border>

@@ -29,7 +29,7 @@ internal sealed class ApiException(string message, HttpStatusCode status) : Exce
 }
 internal sealed class AgentApi : IDisposable
 {
-    public const string Version = "0.6.0";
+    public const string Version = "0.7.0";
     private readonly HttpClient _client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
@@ -81,13 +81,13 @@ internal sealed class AgentApi : IDisposable
         request.Headers.Add("X-StreamControl-Token",credentials.Token);
         return await SendAsync<MultiviewReply>(request,ct);
     }
-    public async Task<ScheduleReply> SyncScheduleAsync(Credentials credentials,ScheduleState state,CancellationToken ct)
+    public async Task<ScheduleReply> SyncScheduleAsync(Credentials credentials,ScheduleState state,CancellationToken ct,bool remoteOverride=false)
     {
         var results=state.Journal.Where(r=>!r.Sent&&r.Outcome!="running").Take(96).Select(r=>new {
             event_id=r.EventId,revision=r.Revision,phase=r.Phase,outcome=r.Outcome,code=r.Code,at=r.At
         }).ToArray();
         using var request=new HttpRequestMessage(HttpMethod.Post,new Uri(NormalizeServer(credentials.Server)+"/schedule_api.php")){
-            Content=JsonContent.Create(new {agent_id=credentials.AgentId,revision=state.Revision,day=state.Day,enabled=state.Enabled,results})
+            Content=JsonContent.Create(new {agent_id=credentials.AgentId,revision=state.Revision,day=state.Day,enabled=state.Enabled,results,override_status=new {token=state.OverrideToken,remote=remoteOverride,current=state.Override,receipt=state.OverrideReceipt}})
         };
         request.Headers.Add("X-StreamControl-Token",credentials.Token);
         var reply=await SendAsync<ScheduleReply>(request,ct);
