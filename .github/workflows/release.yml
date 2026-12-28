@@ -1,0 +1,78 @@
+name: Publish signed Windows release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: streamcontrol-signed-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'iz2zoz/StreamControl'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run Windows tests
+        shell: pwsh
+        run: |
+          foreach ($project in @("tests/ObsProtocol.Tests/ObsProtocol.Tests.csproj", "tests/Scheduler.Tests/Scheduler.Tests.csproj", "tests/Update.Tests/Update.Tests.csproj")) {
+            dotnet run --project $project -c Release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Build installer
+        shell: pwsh
+        run: |
+          dotnet publish agent/StreamControl.Agent/StreamControl.Agent.csproj -c Release -r win-x64 --self-contained true -o dist/agent
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish agent/StreamControl.Updater/StreamControl.Updater.csproj -c Release -r win-x64 --self-contained true -o dist/updater
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item dist/updater/StreamControl.Updater.exe dist/agent/ -ErrorAction Stop
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          & $iscc installer/StreamControlAgent.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-installer
+          path: dist/installer/*.exe
+          if-no-files-found: error
+          retention-days: 1
+  sign-and-publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: streamcontrol-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-installer
+          path: release
+      - name: Sign and publish immutable version
+        env:
+          SC_UPDATE_SIGNING_KEY: ${{ secrets.SC_UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "iz2zoz/StreamControl"
+          version="$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("agent/StreamControl.Agent/StreamControl.Agent.csproj").findtext(".//Version"))')"
+          [[ "$version" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$ ]]
+          test -z "$(git ls-remote --tags origin "refs/tags/v$version")"
+          installer="release/StreamControl-Agent-$version-win-x64-setup.exe"
+          test -f "$installer"
+          test -n "$SC_UPDATE_SIGNING_KEY"
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SC_UPDATE_SIGNING_KEY" > "$key"
+          unset SC_UPDATE_SIGNING_KEY
+          python3 scripts/sign_release.py "$installer" "$version" "$key" release/streamcontrol-update.json
+          rm -f "$key"
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "StreamControl $version" --notes "Windows x64. Installer e manifest firmato per gli agent StreamControl." "$installer" release/streamcontrol-update.json

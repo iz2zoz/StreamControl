@@ -224,3 +224,5 @@ form.switch-select-regie:not(.inline):not(.logout)>button:not(.ghost){width:auto
 .switch-audio-controls {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px}
 .switch-audio-controls input[type=range] {width:100%;min-width:0;accent-color:#4dd7bf;padding:0;min-height:32px}
 .switch-audio-controls button {width:100%;white-space:normal;min-height:42px}
+
+.update-fingerprint{overflow-wrap:anywhere}

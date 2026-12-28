@@ -824,3 +824,54 @@ require("alerts" in watchdog and watchdog["cron_late"] is False and "Nessun pass
 owner.req(alerts_setup,303,form={"csrf":csrf,"action":"reset_rules","scope":obs_info["agent_id"]})
 require("usa i predefiniti" in owner.req(alerts_setup+"?regia="+obs_info["agent_id"],200),"per-regia rules reset")
 print("PASS: alerts permissions, redacted credential, per-regia inheritance and manual scan")
+
+# 0.10.0: signed update catalog, separate per-agent authorization and receipt.
+import subprocess
+import tempfile
+updates_url="/updates.php"
+Client().req(updates_url,303)
+viewer.req(updates_url,403)
+owner.req(updates_url,403,form={"csrf":"wrong","action":"settings"})
+with tempfile.TemporaryDirectory() as td:
+    keypath=Path(td)/"test.key"
+    subprocess.run(["openssl","genpkey","-algorithm","RSA","-pkeyopt","rsa_keygen_bits:3072","-out",str(keypath)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    pem=subprocess.check_output(["openssl","pkey","-in",str(keypath),"-pubout"]).decode()
+    der=subprocess.check_output(["openssl","pkey","-in",str(keypath),"-pubout","-outform","DER"])
+    fingerprint=hashlib.sha256(der).hexdigest()
+    def signed_release(v):
+        payload=json.dumps({"schema":1,"repository":"iz2zoz/StreamControl","version":v,
+            "url":f"https://github.com/iz2zoz/StreamControl/releases/download/v{v}/StreamControl-Agent-{v}-win-x64-setup.exe",
+            "sha256":"a"*64,"size":100000},separators=(",",":")).encode()
+        sig=subprocess.check_output(["openssl","dgst","-sha256","-sign",str(keypath)],input=payload)
+        return {"payload":base64.b64encode(payload).decode(),"signature":base64.b64encode(sig).decode()}
+    submit(owner,updates_url,"settings",public_key=pem)
+    env=signed_release("0.10.1")
+    bad=submit(owner,updates_url,"import",expected=200,manifest=json.dumps({**env,"payload":"e30="}))
+    require("Firma release non valida" in bad,"invalid release signature rejected")
+    submit(owner,updates_url,"import",manifest=json.dumps(env))
+    old=submit(owner,updates_url,"import",expected=200,manifest=json.dumps(signed_release("0.10.0")))
+    require("Release precedente rifiutata" in old,"catalog rollback rejected")
+    require("0.10.1" in owner.req(updates_url,200),"verified catalog displayed")
+    update_agent,update_info=create_regia("UPDATE-TEST")
+    endpoint="/update_api.php"
+    report={"agent_id":update_info["agent_id"],"version":"0.10.0","mode":"manual","fingerprint":fingerprint,"ready":True,"reason":"ready"}
+    Client().req(endpoint,401,body=report)
+    other_agent.req(endpoint,401,body=report,token=other_info["token"])
+    def check_update(**values):
+        return json.loads(update_agent.req(endpoint,200,body={**report,**values},token=update_info["token"]))
+    require(check_update()["envelope"]==env,"agent receives signed manifest unchanged")
+    submit(owner,updates_url,"queue",agent=update_info["agent_id"])
+    job=check_update()["job_id"]
+    require(job is not None,"administrator request bound to regia")
+    require(check_update(claim=job)["approved"] is False,"claim without recent OBS and scheduler blocked")
+    obs_beat(update_agent,update_info,state="closed",recording=False,safe=False)
+    su={"agent_id":update_info["agent_id"],"revision":-1,"day":0,"enabled":False,"results":[]}
+    sr=json.loads(update_agent.req("/schedule_api.php",200,body=su,token=update_info["token"]))
+    su.update(revision=sr["revision"],day=sr["day"])
+    update_agent.req("/schedule_api.php",200,body=su,token=update_info["token"])
+    require(check_update(claim=job)["approved"] is True,"fresh closed OBS and acknowledged schedule authorize claim")
+    require(check_update(claim=job)["approved"] is False,"claim cannot be repeated")
+    receipt={"id":job,"agent_id":update_info["agent_id"],"outcome":"success","code":"verified"}
+    require(check_update(version="0.10.1",receipt=receipt)["receipt_ack"]==job,"verified receipt acknowledged")
+    require("Verificato" in owner.req(updates_url,200),"successful update in history")
+print("PASS: signed update catalog and safe claim/receipt flow")

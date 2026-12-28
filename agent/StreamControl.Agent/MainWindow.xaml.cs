@@ -44,6 +44,7 @@ public partial class MainWindow : Window
             SetStatus("Credenziale illeggibile","Scollegare in locale e generare un nuovo codice. Revocare la vecchia regia dalla dashboard.","#493C23");
         }
         InitializeScheduler();
+        InitializeUpdates();
         if (_credentials is not null)
         {
             ServerBox.Text = _credentials.Server;
@@ -55,7 +56,7 @@ public partial class MainWindow : Window
     }
     private void Window_Closed(object? sender, EventArgs e)
     {
-        _closed = true; _timer.Stop(); _obsTimer.Stop(); _multiviewTimer.Stop(); _scheduleTimer.Stop(); _scheduleSyncTimer.Stop(); _stop.Cancel(); _scheduleStore?.Dispose(); _api.Dispose();
+        _closed = true; _updateTimer.Stop(); _timer.Stop(); _obsTimer.Stop(); _multiviewTimer.Stop(); _scheduleTimer.Stop(); _scheduleSyncTimer.Stop(); _stop.Cancel(); _scheduleStore?.Dispose(); _api.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
         _trayMenu?.Dispose(); _trayIcon?.Dispose();
     }

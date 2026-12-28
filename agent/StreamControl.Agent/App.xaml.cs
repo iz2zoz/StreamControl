@@ -12,6 +12,29 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         string sid = WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
+        if(e.Args.Length==2&&e.Args[0]=="--update-probe"){
+            int result=1;
+            try{
+                var id=e.Args[1];var folder=UpdateProtocol.JobFolder(id);
+                var job=UpdateProtocol.Read<UpdateJob>(Path.Combine(folder,"job.json"),20000);
+                var manifest=UpdateProtocol.Verify(job.Envelope,UpdateProtocol.LoadPreferences().PublicKey);
+                if(job.Id!=id||manifest.Version!=AgentApi.Version||!UpdateProtocol.InstalledHere(Environment.ProcessPath)||typeof(App).Assembly.GetName().Version?.ToString(3)!=manifest.Version)throw new InvalidDataException();
+                var credential=CredentialStore.Load()??throw new InvalidDataException();
+                if(credential.AgentId!=job.AgentId)throw new InvalidDataException();
+                _=PreferencesStore.Load();_=ObsSettingsStore.Load();
+                using(var store=ScheduleStore.ForAgent(credential.Server,credential.AgentId))_=store.Load();
+                // Construct WPF UI without loading the window or starting any timer.
+                _=new MainWindow();
+                File.WriteAllText(Path.Combine(folder,"probe.ok"),AgentApi.Version);result=0;
+            }catch{}
+            Shutdown(result);return;
+        }
+        if(Mutex.TryOpenExisting(@"Local\StreamControl.Update."+sid,out var updateMutex)){
+            using(updateMutex){
+                bool free=false;try{free=updateMutex.WaitOne(0);}catch(AbandonedMutexException){free=true;}
+                if(!free){Shutdown();return;}updateMutex.ReleaseMutex();
+            }
+        }
         _showSignal = new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\StreamControl.Agent.Show." + sid);
         _mutex = new Mutex(true, @"Local\StreamControl.Agent." + sid, out _owns);
         if (!_owns)

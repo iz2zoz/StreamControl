@@ -30,7 +30,7 @@ internal sealed class ApiException(string message, HttpStatusCode status) : Exce
 }
 internal sealed class AgentApi : IDisposable
 {
-    public const string Version = "0.9.1";
+    public const string Version = "0.10.0";
     private readonly HttpClient _client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
@@ -93,6 +93,16 @@ internal sealed class AgentApi : IDisposable
         request.Headers.Add("X-StreamControl-Token",credentials.Token);
         var reply=await SendAsync<ScheduleReply>(request,ct);
         if(reply.AgentId!=credentials.AgentId)throw new InvalidDataException("Palinsesto di un'altra regia.");
+        return reply;
+    }
+    public async Task<UpdateReply> UpdateAsync(Credentials credentials,UpdatePreferences settings,string reason,UpdateReceipt? receipt,string? claim,CancellationToken ct)
+    {
+        using var request=new HttpRequestMessage(HttpMethod.Post,new Uri(NormalizeServer(credentials.Server)+"/update_api.php")){
+            Content=JsonContent.Create(new {agent_id=credentials.AgentId,version=Version,mode=settings.Mode,
+                fingerprint=settings.PublicKey.Length==0?null:UpdateProtocol.Fingerprint(settings.PublicKey),ready=reason=="ready",reason,receipt,claim})};
+        request.Headers.Add("X-StreamControl-Token",credentials.Token);
+        var reply=await SendAsync<UpdateReply>(request,ct);
+        if(reply.AgentId!=credentials.AgentId)throw new InvalidDataException();
         return reply;
     }
     private async Task<T> SendAsync<T>(HttpRequestMessage request, CancellationToken ct) where T: class

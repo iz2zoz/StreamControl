@@ -226,3 +226,11 @@ $signals=alSignals(alSettings(),$clock+707);
 if(isset($signals[alKey('stream_interrupted',$aid,$oldId,1)]))throw new RuntimeException('Invalid override included in old events');
 q('UPDATE sc_override_state SET current_json=NULL WHERE agent_id=?',[$aid]);
 echo "PASS: validated override IDs preserve extended monitoring without SQL JSON dependency\n";
+
+require __DIR__.'/../webapp/private/updates.php';
+ensureUpdateSchema();ensureUpdateSchema();
+if((int)q('SELECT COUNT(*) FROM sc_update_catalog')->fetchColumn()!==1||
+   (int)q('SELECT COUNT(*) FROM sc_update_jobs')->fetchColumn()!==0||
+   (int)q('SELECT COUNT(*) FROM sc_schedule_events')->fetchColumn()<1)
+    throw new RuntimeException('Update additive migration failed');
+echo "PASS: additive update migration preserves existing schedule\n";

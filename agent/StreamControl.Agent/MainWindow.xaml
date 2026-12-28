@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.9.1 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.10.0 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -101,6 +101,24 @@
       </WrapPanel>
       <TextBlock x:Name="SettingsStatus" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,5,0,0"/>
      </StackPanel>
+    </Border>
+    <Border BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource PanelBrush}" Padding="18" CornerRadius="12" Margin="0,18,0,0">
+     <Expander Header="Aggiornamenti agent" Foreground="{StaticResource TextBrush}">
+      <StackPanel Margin="0,12,0,0">
+       <TextBlock Text="Canale: github.com/iz2zoz/StreamControl" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
+       <TextBlock Text="Modalità" Margin="0,0,0,4"/><ComboBox x:Name="UpdateModeBox" Margin="0,0,0,12"/>
+       <TextBlock Text="Chiave pubblica RSA di release (PEM)" Margin="0,0,0,4"/>
+       <TextBox x:Name="UpdateKeyBox" AcceptsReturn="True" TextWrapping="Wrap" Height="110" MaxLength="2048" VerticalScrollBarVisibility="Auto" Margin="0,0,0,8"/>
+       <TextBlock x:Name="UpdateFingerprintText" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,12"/>
+       <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel Margin="0,0,8,0"><TextBlock Text="Ora inizio manutenzione (0–23)"/><TextBox x:Name="UpdateStartBox" MaxLength="2"/></StackPanel>
+        <StackPanel Grid.Column="1"><TextBlock Text="Ora fine (0–23, locale)"/><TextBox x:Name="UpdateEndBox" MaxLength="2"/></StackPanel>
+       </Grid>
+       <TextBlock Text="Installazione standard per utente. OBS deve essere chiuso, il palinsesto sincronizzato e senza eventi vicini. La modalità automatica rispetta la finestra locale." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,10"/>
+       <WrapPanel><Button Click="SaveUpdate_Click" Content="Salva configurazione aggiornamenti" Margin="0,0,8,8"/><Button Click="CheckUpdate_Click" Content="Controlla versione" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/></WrapPanel>
+       <TextBlock x:Name="UpdateStatusText" Foreground="{StaticResource MutedBrush}"/>
+      </StackPanel>
+     </Expander>
     </Border>
     <Border BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource PanelBrush}" Padding="18" CornerRadius="12" Margin="0,18,0,0">
       <Expander x:Name="ObsExpander" Header="Configurazione OBS" Foreground="{StaticResource TextBrush}" IsExpanded="True">
