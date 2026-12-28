@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'pair') {
         if (!canManageRegies($user)) { http_response_code(403); exit('Operazione non autorizzata.'); }
         $label = trim(field('label'));
-        if ($label === '' || strlen($label) > 100 || !preg_match('//u',$label)) { $_SESSION['pair_error']='Nome regia non valido (massimo 100 byte).';redirect('pairings.php'); }
+        if ($label === '' || strlen($label) > 100 || !preg_match('//u',$label)) { $_SESSION['pair_error']='Nome regia non valido (massimo 100 byte).';redirect('system_setup.php?tab=regie'); }
         else {
             $code = randomToken();
             $db->beginTransaction();
@@ -72,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 audit('user:' . $user['id'], 'pair.created', (string)$db->lastInsertId());
                 $db->commit();
             } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
-            $_SESSION['pair_code'] = $code; redirect('pairings.php');
+            $_SESSION['pair_code'] = $code; redirect('system_setup.php?tab=regie');
         }
     } elseif ($action === 'revoke' || $action === 'cancel') {
         if (!canManageRegies($user)) { http_response_code(403); exit('Operazione non autorizzata.'); }
@@ -90,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } else { throw new InvalidArgumentException('ID non valido'); }
             $db->commit();
         } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
-        $_SESSION['flash'] = $action === 'revoke' ? 'Credenziale della regia revocata.' : 'Codice annullato.'; redirect($action==='cancel'?'pairings.php':'index.php');
+        $_SESSION['flash'] = $action === 'revoke' ? 'Credenziale della regia revocata.' : 'Codice annullato.'; redirect($action==='cancel'?'system_setup.php?tab=regie':'index.php');
     } else { http_response_code(400); exit('Azione non valida.'); }
 }
 if (!$user) {

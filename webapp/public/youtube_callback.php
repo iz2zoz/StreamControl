@@ -11,7 +11,7 @@ if($_SERVER['REQUEST_METHOD']==='GET'){
     $state=$_GET['state']??'';$code=$_GET['code']??'';
     pageStart('Collegamento YouTube');
     if(!is_string($state)||!preg_match('/^[0-9a-f]{64}$/D',$state)||!is_string($code)||strlen($code)>2048||$code===''||isset($_GET['error'])){
-        ?><section class="panel"><h1>Collegamento non completato</h1><p>Torna a StreamControl e riprova.</p><a class="button" href="youtube.php">Torna a YouTube</a></section><?php
+        ?><section class="panel"><h1>Collegamento non completato</h1><p>Torna a StreamControl e riprova.</p><a class="button" href="system_setup.php?tab=youtube">Torna ad Associa YouTube</a></section><?php
     }else{
         ?><section class="panel"><h1>Conferma collegamento YouTube</h1><p>Completa la procedura nella stessa sessione amministratore di StreamControl.</p>
         <form method="post"><input type="hidden" name="state" value="<?= e($state) ?>"><input type="hidden" name="code" value="<?= e($code) ?>"><button>Completa collegamento</button></form></section><?php
@@ -40,4 +40,4 @@ try{
         $_SESSION['yt_notice']='Canale collegato. Sincronizza le chiavi e le playlist.';
     }finally{ytUnlock();}
 }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$_SESSION['yt_error']=ytMessage($e);}
-redirect('youtube.php');
+redirect('system_setup.php?tab=youtube');

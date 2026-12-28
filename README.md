@@ -1,10 +1,10 @@
-# StreamControl — 0.4.1 alpha (agent 0.4.0)
+# StreamControl — 0.4.2 alpha (agent 0.4.0)
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.4.1
+## Cosa c'è nella versione 0.4.2
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
@@ -13,7 +13,7 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
   sostituzione MFA, recupero amministratore via prova di controllo hosting.
 - Dashboard delle macchine: online, in ritardo, offline, revocata; host, versione,
   ultimo heartbeat; aggiornamento automatico e registro delle attività.
-- Pagina Associa regia dedicata, con codice casuale di 256 bit, valido 10 minuti; annullamento e revoca.
+- Setup sistema con schede Associa regia, Associa YouTube, Cron e guida Google Cloud integrata. Associazione regia con codice casuale di 256 bit, valido 10 minuti; annullamento e revoca.
 - Integrazione OBS WebSocket 5.x: stato, apertura/chiusura ordinaria,
   start/stop streaming e controllo dalla dashboard con consenso locale.
 - Scelta di profili/raccolte scene esistenti, solo a output fermi; telemetria OBS
@@ -42,12 +42,12 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 **Non ancora presente:** switching remoto, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 avvisi automatici, aggiornamento remoto agent, permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.4.1 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.4.2 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 ## Aggiornamento
 
-[Guida aggiornamento 0.4.1 (solo webapp)](docs/RELEASE_0.4.1.md).
+[Guida aggiornamento 0.4.2 (solo webapp)](docs/RELEASE_0.4.2.md).
 
 [Guida per aggiornare alla 0.4.0 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.4.0.md).
 [Configurazione YouTube, cron e collaudo](docs/YOUTUBE.md).

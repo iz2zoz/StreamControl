@@ -2,13 +2,16 @@
 
 ## Configurazione Google Cloud
 
+La scheda **Setup sistema → Guida Google Cloud** contiene i passaggi
+completi e l’URI OAuth specifico dell’installazione.
+
 - Crea o riusa un progetto Google Cloud con YouTube Data API v3 abilitata.
 - Configura l'app OAuth (schermata consenso, audience, tester se necessario).
 - Crea un client OAuth **Web application**, non Desktop. Copia esattamente il
-  redirect URI mostrato in StreamControl → YouTube (termina in
+  redirect URI mostrato in StreamControl → Setup sistema → Associa YouTube (termina in
   `/youtube_callback.php`). Deve essere HTTPS, con il percorso reale della
   webapp. Inseriscilo negli URI di reindirizzamento autorizzati.
-- Inserisci Client ID e Client secret nella sezione amministratore YouTube.
+- Inserisci Client ID e Client secret nella scheda Associa YouTube (solo amministratori).
 - Premi Collega / riautorizza un canale, scegli l'account/canale corretto
   su Google e quindi premi **Completa collegamento** sulla pagina di ritorno.
   Usa lo stesso browser/sessione StreamControl. Il passaggio esplicito mantiene
@@ -68,7 +71,7 @@ php /percorso/SC/public/youtube_worker.php
 ```
 
 Altrimenti, su un server affidabile (es. un LXC Proxmox sempre acceso) usa
-un cron esterno HTTPS. In YouTube genera la chiave cron, copiala una sola
+un cron esterno HTTPS. In Setup sistema → Cron genera la chiave cron, copiala una sola
 volta e custodiscila in una configurazione leggibile solo dal relativo utente
 di sistema. Un esempio di script privato, con la chiave letta da un file
 protetto da permessi 600:

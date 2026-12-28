@@ -104,7 +104,7 @@ csrf,html=admin.csrf()
 require("Regie di streaming" in html,"MFA login")
 admin.req("/index.php",403,form={"action":"pair","csrf":"bad","label":"A"})
 admin.req("/index.php",303,form={"action":"pair","csrf":csrf,"label":"Regia <test>"})
-csrf,html=admin.csrf("/pairings.php")
+csrf,html=admin.csrf("/system_setup.php?tab=regie")
 pair=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
 require("Regia &lt;test&gt;" in html,"escaping pairing label")
 agent=Client()
@@ -162,6 +162,8 @@ require("Codice non valido" in html,"invite single-use")
 login(viewer,viewer_email,PASSWORD,vcodes[0])
 viewer.req("/users.php",403)
 viewer.req("/pairings.php",403)
+viewer.req("/system_setup.php?tab=regie",403)
+viewer.req("/system_setup.php?tab=youtube",403)
 viewer.req("/index.php?view=audit",403)
 c,_=viewer.csrf()
 viewer.req("/index.php",403,form={"csrf":c,"action":"pair","label":"Viewer must not pair"})
@@ -190,7 +192,12 @@ login(viewer,viewer_email,PASSWORD,new_codes[0])
 submit(admin,"/users.php","role",id=uid,role="operator")
 require("Accedi a StreamControl" in viewer.req("/index.php",200),"role change invalidates old session")
 login(viewer,viewer_email,PASSWORD,new_codes[1])
-require("Associa regia" in viewer.req("/index.php",200),"operator access to regia tools")
+require("Setup sistema" in viewer.req("/index.php",200),"operator access to system setup")
+require("Nuova postazione" in viewer.req("/system_setup.php?tab=regie",200),"operator may pair stations")
+op_setup=viewer.req("/system_setup.php?tab=youtube",200)
+require('name="client_secret"' not in op_setup,"operator cannot edit OAuth credentials")
+submit(viewer,"/system_setup.php?tab=youtube","settings",expected=403,client_id="fixture.apps.googleusercontent.com",client_secret="fixture-secret")
+submit(viewer,"/system_setup.php?tab=cron","cron_key",expected=403)
 viewer.req("/users.php",403)
 submit(admin,"/users.php","disable",id=uid)
 require("Accedi a StreamControl" in viewer.req("/index.php",200),"disabled account session revoked")
@@ -228,7 +235,7 @@ finally:
 # agent claims a command only once. The result is idempotent and agent-bound.
 def create_regia(label):
     submit(owner,"/index.php","pair",label=label)
-    _,html=owner.csrf("/pairings.php")
+    _,html=owner.csrf("/system_setup.php?tab=regie")
     pairing=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',html)[1]
     client=Client()
     info=json.loads(client.req("/api.php?action=pair",201,body={"pairing_code":pairing,"hostname":label,"agent_version":"0.2.0"}))
@@ -404,8 +411,21 @@ new=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["t
 require(new["revision"]>snap["revision"] and next(x for x in new["events"] if x["id"]==event["id"])["canceled"],"explicit cancellation and revision")
 require("Esiti della revisione precedente" in owner.req(schedule_url,200),"old offline outcome remains visible")
 print("PASS: scheduler integration")
-# 0.4.0: page permissions, callback state and worker auth without real Google calls.
-require("YouTube Live Manager" in owner.req("/youtube.php",200),"YouTube page")
+# Page permissions, moved setup actions, callback state and worker auth without real Google calls.
+yt_html=owner.req("/youtube.php",200)
+require("YouTube Live Manager" in yt_html and 'name="client_secret"' not in yt_html,"operational YouTube page without OAuth settings")
+owner.req("/pairings.php",303)
+setup_url="/system_setup.php?tab=youtube"
+setup_html=owner.req(setup_url,200)
+require("Client secret" in setup_html and "https://127.0.0.1:8089/youtube_callback.php" in setup_html,"OAuth setup and unchanged callback URI")
+guide=owner.req("/system_setup.php?tab=guida",200)
+require("YouTube Data API v3" in guide and "youtube.force-ssl" in guide and "https://127.0.0.1:8089/youtube_callback.php" in guide,"Google Cloud guide with installation-specific URI")
+owner.req(setup_url,403,form={"csrf":"bad","action":"settings"})
+submit(owner,setup_url,"settings",client_id="fixture.apps.googleusercontent.com",client_secret="fixture-secret")
+setup_html=owner.req(setup_url,200)
+require("Credenziali OAuth salvate e cifrate" in setup_html and "Collega / riautorizza un canale" in setup_html and "fixture-secret" not in setup_html,"OAuth save, connection action and secret not rendered")
+submit(owner,setup_url,"connect") # only checks server's OAuth redirect; never follows it
+require("Sincronizzazione automatica" in owner.req("/system_setup.php?tab=cron",200),"cron configuration moved to setup")
 require("Client secret" not in viewer.req("/youtube.php",200),"viewer cannot see OAuth settings")
 submit(viewer,"/youtube.php","settings",expected=403,client_id="fixture.apps.googleusercontent.com",client_secret="fixture-secret")
 owner.req("/youtube_worker.php",405)
@@ -419,6 +439,7 @@ def yt_fixture(action, identifier):
     return subprocess.check_output(["php","tests/youtube_fixture.php",action,identifier],
         env={**os.environ,"SC_TEST_MODE":"1"},text=True).strip()
 template_id=yt_fixture("template",obs_info["agent_id"])
+require("Canale test" in owner.req(setup_url,200) and "Canale test" in owner.req("/youtube.php",200),"existing channel visible in setup and operational page")
 yt_params={**params,"title":"YT gate fixture","start":(local_start+timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M"),
            "repeat":"none","youtube_template":template_id}
 submit(owner,schedule_url,"create",**yt_params)

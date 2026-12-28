@@ -9,7 +9,7 @@ require dirname(__DIR__).'/private/youtube.php';
 require dirname(__DIR__).'/private/view.php';
 requireAccountsSchema();sessionInit();$user=requireUser();ensureObsSchema();ensureYoutubeSchema();
 $error=(string)($_SESSION['yt_error']??'');$notice=(string)($_SESSION['yt_notice']??'');unset($_SESSION['yt_error'],$_SESSION['yt_notice']);
-$cronKey='';$remote=[];$remoteChannel='';
+$remote=[];$remoteChannel='';
 $s=ytSettings();
 $channel=$_GET['channel']??'';if(!ytId($channel,64))$channel='';
 $agent=$_GET['agent']??'';if(!scheduleId($agent))$agent='';
@@ -28,29 +28,12 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             ytLock();
             try{
                 $s=ytSettings();
-                if($action==='connect'){
-                    if(!$s)throw new DomainException('Salva prima il client OAuth.');
-                    $state=randomToken();$verifier=randomToken(32);
-                    $_SESSION['yt_oauth']=['state'=>$state,'verifier'=>$verifier,'uid'=>(string)$user['id'],'until'=>time()+600,'client'=>$s['client_id']];
-                    redirect(ytOAuthUrl($s,$state,$verifier));
-                }
+                if(in_array($action,['settings','connect','cron_key'],true))throw new DomainException('Configurazione spostata in Setup sistema.');
                 if($action==='sync'||$action==='poll'){
                     $channel=field('channel');
                     if(!ytId($channel,64))throw new DomainException('Canale non valido.');
                     if($action==='sync'){$inv=ytInventory($channel);$notice=count($inv['streams']).' chiavi riutilizzabili, '.count($inv['playlists']).' playlist sincronizzate.';}
                     else{$remote=ytPoll($channel);$remoteChannel=$channel;$notice='Stato dirette aggiornato.';}
-                }elseif($action==='settings'){
-                    $client=trim(field('client_id'));$secret=trim(field('client_secret'));
-                    if(!preg_match('/^[A-Za-z0-9._-]{10,255}$/D',$client)||!str_ends_with($client,'.apps.googleusercontent.com')||($secret!==''&&!preg_match('/^[A-Za-z0-9_-]{10,255}$/D',$secret)))throw new DomainException('Credenziali OAuth non valide.');
-                    if(!$s&&$secret==='')throw new DomainException('Inserisci il client secret.');
-                    if($s&&$client!==$s['client_id']&&(int)q('SELECT COUNT(*) FROM sc_yt_channels')->fetchColumn()>0)throw new DomainException('Non cambiare client ID mentre esistono canali collegati.');
-                    if($s&&$client!==$s['client_id']&&$secret==='')throw new DomainException('Inserisci il nuovo secret.');
-                    q('INSERT INTO sc_yt_settings(id,client_id,client_secret) VALUES(1,?,?) ON DUPLICATE KEY UPDATE client_id=VALUES(client_id),client_secret=VALUES(client_secret)',[$client,$secret!==''?ytSeal($secret):$s['client_secret']]);
-                    $notice='Credenziali OAuth salvate e cifrate.';audit('user:'.$user['id'],'youtube.settings');
-                }elseif($action==='cron_key'){
-                    if(!$s)throw new DomainException('Configura prima OAuth.');
-                    $cronKey=randomToken();q('UPDATE sc_yt_settings SET cron_hash=? WHERE id=1',[tokenHash($cronKey)]);
-                    $notice='Chiave cron rigenerata. Copiala ora; la precedente non è più valida.';audit('user:'.$user['id'],'youtube.cron_key');
                 }elseif($action==='template'){
                     $channel=field('channel');$agent=field('agent');$profile=field('profile');$stream=field('stream');$playlist=field('playlist');
                     $c=ytId($channel,64)?q('SELECT * FROM sc_yt_channels WHERE id=?',[$channel])->fetch():false;
@@ -104,32 +87,22 @@ $templates=q('SELECT t.id,t.label,t.default_title,t.privacy,t.profile_name,t.str
 $jobs=q("SELECT j.*,e.title,e.start_at,e.agent_id,e.series_id,e.canceled,t.privacy,t.label AS template_label FROM sc_yt_jobs j JOIN sc_schedule_events e ON e.id=j.event_id JOIN sc_yt_templates t ON t.id=j.template_id WHERE e.end_at>? OR j.status IN ('error','uncertain','working') ORDER BY (j.status IN ('error','uncertain','working')) DESC,e.start_at LIMIT 150",[time()-7*86400])->fetchAll();
 pageStart('YouTube',true);
 ?>
-<div class="heading"><div><h1>YouTube Live Manager</h1><p>Canali, modelli e sincronizzazione del palinsesto.</p></div><a class="button secondary" href="palinsesto.php">Palinsesto</a></div>
+<div class="heading"><div><h1>YouTube Live Manager</h1><p>Canali, modelli e sincronizzazione del palinsesto.</p></div><div class="page-actions"><a class="button secondary" href="palinsesto.php">Palinsesto</a></div></div>
 <?php notice($error);notice($notice,'success'); ?>
 <?php if(!extension_loaded('curl')): ?><?php notice('PHP cURL non disponibile: abilitalo prima di collegare Google.'); ?><?php endif; ?>
-<?php if(isAdmin($user)): ?>
-<section class="panel"><div class="section-head"><h2>Collegamento Google Cloud</h2><span class="badge <?= $s?'online':'offline' ?>"><?= $s?'Configurato':'Da configurare' ?></span></div>
-<p class="hint">Redirect URI da autorizzare nelle credenziali OAuth di tipo applicazione web:</p><pre class="secret"><?= e(ytRedirectUri()) ?></pre>
-<form method="post" class="schedule-form"><?= csrfField() ?><input type="hidden" name="action" value="settings">
-<label>Client ID<input name="client_id" required maxlength="255" value="<?= e($s['client_id']??'') ?>"></label>
-<label>Client secret<input name="client_secret" type="password" maxlength="255" autocomplete="new-password" <?= !$s?'required':'' ?> placeholder="<?= $s?'Lascia vuoto per mantenere il secret':'' ?>"></label>
-<button>Salva credenziali</button></form>
-<?php if($s): ?><form method="post"><?= csrfField() ?><button name="action" value="connect">Collega / riautorizza un canale</button></form><?php endif; ?>
-</section>
-<?php endif; ?>
-<section class="panel setup-next"><h2>Canali YouTube</h2>
+<section class="panel"><div class="section-head setup-section-head"><h2>Canali YouTube</h2><?php if(canManageRegies($user)): ?><a href="system_setup.php?tab=youtube">Gestisci collegamenti</a><?php endif; ?></div>
 <?php if(!$channels): ?><p class="muted">Nessun canale collegato.</p><?php endif; ?>
-<?php foreach($channels as $c): $inv=ytInventoryStored($c); ?><article class="schedule-event"><div class="section-head"><div><h3><?= e($c['title']) ?></h3><p><?= e($c['id']) ?> · <?= $c['synced_at']?e('Sync '.localDate($c['synced_at'])):'Inventario non sincronizzato' ?></p></div>
-<?php if(canManageRegies($user)): ?><form method="post" class="schedule-actions"><?= csrfField() ?><input type="hidden" name="channel" value="<?= e($c['id']) ?>"><button name="action" value="sync" class="secondary">Sincronizza chiavi e playlist</button><button name="action" value="poll" class="secondary">Dirette attive / future</button></form><?php endif; ?></div>
+<div class="yt-card-list"><?php foreach($channels as $c): $inv=ytInventoryStored($c); ?><article class="schedule-event"><div class="yt-channel"><div class="yt-channel-info"><h3><?= e($c['title']) ?></h3><p><?= e($c['id']) ?> · <?= $c['synced_at']?e('Sync '.localDate($c['synced_at'])):'Inventario non sincronizzato' ?></p></div>
+<?php if(canManageRegies($user)): ?><form method="post" class="yt-channel-actions"><?= csrfField() ?><input type="hidden" name="channel" value="<?= e($c['id']) ?>"><button name="action" value="sync" class="secondary">Sincronizza chiavi e playlist</button><button name="action" value="poll" class="secondary">Dirette attive / future</button></form><?php endif; ?></div>
 <?php foreach($inv['streams'] as $st): ?><p class="muted"><?= e($st['title']) ?> · <?= e($st['state']) ?> · salute <?= e($st['health']?:'—') ?></p><?php endforeach; ?>
 <?php if($remoteChannel===$c['id']): ?><?php if(!$remote): ?><p>Nessuna diretta attiva o futura rilevata.</p><?php endif; ?><?php foreach($remote as $r): ?><p><a href="https://www.youtube.com/watch?v=<?= e($r['id']) ?>" target="_blank" rel="noopener noreferrer"><?= e($r['title']) ?></a> · <?= e($r['state']) ?> · <?= e($r['start']) ?></p><?php endforeach; ?><?php endif; ?>
-</article><?php endforeach; ?></section>
+</article><?php endforeach; ?></div></section>
 <?php if(canManageRegies($user)&&$channels&&$agents): ?>
 <section class="panel setup-next"><h2>Nuovo modello diretta</h2>
-<form method="get" class="schedule-filters"><label>Canale<select name="channel"><?php foreach($channels as $c): ?><option value="<?= e($c['id']) ?>" <?= $c['id']===$channel?'selected':'' ?>><?= e($c['title']) ?></option><?php endforeach; ?></select></label>
+<form method="get" class="schedule-filters yt-model-filters"><label>Canale<select name="channel"><?php foreach($channels as $c): ?><option value="<?= e($c['id']) ?>" <?= $c['id']===$channel?'selected':'' ?>><?= e($c['title']) ?></option><?php endforeach; ?></select></label>
 <label>Regia<select name="agent"><?php foreach($agents as $a): ?><option value="<?= e($a['id']) ?>" <?= $a['id']===$agent?'selected':'' ?>><?= e($a['label']) ?></option><?php endforeach; ?></select></label><button class="secondary">Carica cataloghi</button></form>
-<?php if(empty($inventory['streams'])||empty($catalog['profiles']['names'])): ?><p class="notice">Sincronizza le chiavi riutilizzabili del canale e apri OBS per rilevare i profili della regia.</p><?php else: ?>
-<form method="post" enctype="multipart/form-data" class="schedule-form"><?= csrfField() ?><input type="hidden" name="action" value="template"><input type="hidden" name="channel" value="<?= e($channel) ?>"><input type="hidden" name="agent" value="<?= e($agent) ?>">
+<?php if(empty($inventory['streams'])||empty($catalog['profiles']['names'])): ?><p class="notice yt-model-notice">Sincronizza le chiavi riutilizzabili del canale e apri OBS per rilevare i profili della regia. Dopo la sincronizzazione, ricarica i cataloghi.</p><?php else: ?>
+<form method="post" enctype="multipart/form-data" class="schedule-form yt-template-form"><?= csrfField() ?><input type="hidden" name="action" value="template"><input type="hidden" name="channel" value="<?= e($channel) ?>"><input type="hidden" name="agent" value="<?= e($agent) ?>">
 <label>Nome modello<input name="label" maxlength="100" required placeholder="Messa feriale"></label><label>Titolo predefinito<input name="default_title" maxlength="100" required></label>
 <label>Chiave streaming (nome su YouTube)<select name="stream" required><option value="">Scegli</option><?php foreach($inventory['streams'] as $st): ?><option value="<?= e($st['id']) ?>"><?= e($st['title']) ?></option><?php endforeach; ?></select></label>
 <label>Profilo OBS<select name="profile" required><option value="">Scegli</option><?php foreach($catalog['profiles']['names'] as $v): ?><option><?= e($v) ?></option><?php endforeach; ?></select></label>
@@ -143,20 +116,19 @@ pageStart('YouTube',true);
 <p class="hint schedule-wide">Auto start e auto stop sono obbligatori per l’automazione. Il modello è una configurazione immutabile: per cambiare miniatura, playlist o impostazioni crea un nuovo modello.</p><button>Crea modello</button></form>
 <?php endif; ?></section><?php endif; ?>
 <section class="panel setup-next"><h2>Modelli salvati</h2><?php if(!$templates): ?><p class="muted">Nessun modello.</p><?php endif; ?>
-<?php foreach($templates as $t): ?><article class="schedule-event"><div class="section-head"><div><h3><?= e($t['label']) ?><?= $t['archived']?' (archiviato)':'' ?></h3><p><?= e($t['channel_title'].' · '.$t['agent_label'].' · '.$t['profile_name'].' · '.$t['privacy']) ?></p><p><?= e($t['default_title']) ?></p><?php if($t['thumb_mime']): ?><img class="yt-thumb" src="youtube_thumbnail.php?id=<?= e($t['id']) ?>" alt="Miniatura del modello" loading="lazy"><?php endif; ?></div>
-<?php if(!$t['archived']&&canManageRegies($user)): ?><form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($t['id']) ?>"><button name="action" value="archive" class="secondary" data-confirm="Archiviare il modello per i nuovi eventi?">Archivia</button></form><?php endif; ?></div></article><?php endforeach; ?></section>
+<div class="yt-card-list"><?php foreach($templates as $t): ?><article class="schedule-event"><div class="section-head"><div><h3><?= e($t['label']) ?><?= $t['archived']?' (archiviato)':'' ?></h3><p><?= e($t['channel_title'].' · '.$t['agent_label'].' · '.$t['profile_name'].' · '.$t['privacy']) ?></p><p><?= e($t['default_title']) ?></p><?php if($t['thumb_mime']): ?><img class="yt-thumb" src="youtube_thumbnail.php?id=<?= e($t['id']) ?>" alt="Miniatura del modello" loading="lazy"><?php endif; ?></div>
+<?php if(!$t['archived']&&canManageRegies($user)): ?><form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($t['id']) ?>"><button name="action" value="archive" class="secondary" data-confirm="Archiviare il modello per i nuovi eventi?">Archivia</button></form><?php endif; ?></div></article><?php endforeach; ?></div></section>
 <section class="panel setup-next"><div class="section-head"><div><h2>Sincronizzazione automatica</h2><p><?= $s&&$s['last_run']?e('Ultimo passaggio: '.localDate($s['last_run'])):'Nessuna esecuzione registrata' ?></p></div>
 <?php if(canManageRegies($user)): ?><form method="post" class="schedule-actions"><?= csrfField() ?><button name="action" value="run">Esegui ora (1 evento)</button><button name="action" value="replay" class="secondary">Verifica replay</button></form><?php endif; ?></div>
 <p class="hint">Il worker crea una diretta per passaggio: eventi singoli disponibili subito (anche molto lontani), ricorrenze entro 14 giorni dalla preparazione OBS. La chiave viene associata nell’ora precedente la preparazione, solo se libera. Programma il cron ogni 1–10 minuti. Errori e operazioni incerte richiedono verifica; nessuna duplicazione automatica dopo un esito ambiguo.</p>
-<?php if(isAdmin($user)&&$s): ?><form method="post"><?= csrfField() ?><button class="secondary" name="action" value="cron_key" data-confirm="Generare una nuova chiave cron? La precedente verrà invalidata.">Genera chiave cron HTTPS</button></form>
-<?php if($cronKey!==''): ?><pre class="secret"><?= e($cronKey) ?></pre><p>Invia POST a <code><?= e(rtrim($cfg['base_url'],'/').'/youtube_worker.php') ?></code> con header <code>X-StreamControl-Cron</code>. Non usare parametri URL.</p><?php endif; ?><?php endif; ?></section>
+<?php if(canManageRegies($user)): ?><p class="yt-model-notice"><a href="system_setup.php?tab=cron">Configura il cron in Setup sistema</a></p><?php endif; ?></section>
 <section class="panel setup-next"><h2>Coda e dirette gestite</h2><?php if(!$jobs): ?><p class="muted">Nessun evento YouTube nel palinsesto.</p><?php endif; ?>
-<?php foreach($jobs as $j): ?><article class="schedule-event"><div class="section-head"><div><h3><?= e($j['title']) ?></h3><p><?= e(scheduleDate((int)$j['start_at']).' · '.$j['template_label']) ?></p></div><span class="badge <?= $j['status']==='ready'?'online':($j['status']==='error'||$j['status']==='uncertain'?'offline':'stale') ?>"><?= e(YT_LABELS[$j['status']]??$j['status']) ?></span></div>
+<div class="yt-card-list"><?php foreach($jobs as $j): ?><article class="schedule-event"><div class="section-head"><div><h3><?= e($j['title']) ?></h3><p><?= e(scheduleDate((int)$j['start_at']).' · '.$j['template_label']) ?></p></div><span class="badge <?= $j['status']==='ready'?'online':($j['status']==='error'||$j['status']==='uncertain'?'offline':'stale') ?>"><?= e(YT_LABELS[$j['status']]??$j['status']) ?></span></div>
 <?php if($j['remote_status']): ?><p>Stato YouTube: <?= e($j['remote_status']) ?> · <?= e(localDate($j['remote_checked_at'])) ?></p><?php endif; ?><p><?= e($j['message']) ?><?php if($j['broadcast_id']): ?> <a href="https://www.youtube.com/watch?v=<?= e($j['broadcast_id']) ?>" target="_blank" rel="noopener noreferrer">Apri su YouTube</a><?php endif; ?></p>
 <?php if(!$j['canceled']&&$j['series_id']===null&&$j['status']==='queued'&&canManageRegies($user)): ?><form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($j['event_id']) ?>"><button name="action" value="create_link">Crea / aggiorna link ora</button></form><?php endif; ?>
 <?php if(!$j['canceled']&&$j['broadcast_id']&&in_array($j['status'],['staged','ready'],true)): ?><div class="yt-share"><label>Link YouTube <span class="muted">(<?= e(['private'=>'privata, accesso limitato','unlisted'=>'non in elenco','public'=>'pubblica'][$j['privacy']]??$j['privacy']) ?>)</span><input readonly value="<?= e('https://www.youtube.com/watch?v='.$j['broadcast_id']) ?>"></label><button class="secondary" type="button" data-copy-link="<?= e('https://www.youtube.com/watch?v='.$j['broadcast_id']) ?>">Copia link</button></div><?php endif; ?>
 <?php if($j['status']==='error'&&canManageRegies($user)): ?><form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($j['event_id']) ?>"><button class="secondary" name="action" value="retry">Riprova sincronizzazione</button></form><?php endif; ?>
 <?php if($j['status']==='uncertain'&&isAdmin($user)): ?><p>Controlla YouTube Studio. Se la diretta esiste, inserisci l’ID video; altrimenti autorizza una nuova creazione.</p>
 <form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($j['event_id']) ?>"><label>ID video<input name="video" required maxlength="64"></label><button name="action" value="reconcile" class="secondary">Associa diretta ritrovata</button></form>
-<form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($j['event_id']) ?>"><label class="schedule-check"><input type="checkbox" name="verified_absent" value="1" required> Ho verificato che non esiste alcuna diretta corrispondente</label><button name="action" value="reset_uncertain" class="danger">Autorizza nuova creazione</button></form><?php endif; ?></article><?php endforeach; ?></section>
+<form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($j['event_id']) ?>"><label class="schedule-check"><input type="checkbox" name="verified_absent" value="1" required> Ho verificato che non esiste alcuna diretta corrispondente</label><button name="action" value="reset_uncertain" class="danger">Autorizza nuova creazione</button></form><?php endif; ?></article><?php endforeach; ?></div></section>
 <?php pageEnd(); ?>
