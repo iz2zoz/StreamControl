@@ -435,3 +435,12 @@ require(authorized["revision"]>gate["revision"] and any(x["id"]==pending["id"] f
         all(x["id"]!=pending["id"] for x in authorized["pending_events"]),"prepared broadcast enters executable plan")
 submit(owner,schedule_url,"cancel",agent=obs_info["agent_id"],id=pending["id"],revision=pending["revision"])
 print("PASS: YouTube gate and cancellation")
+
+# A one-shot at 90 days remains accessible in central UI and has its own create-link action.
+far_start=local_start+timedelta(days=90)
+far_url="/palinsesto.php?regia="+obs_info["agent_id"]+"&from="+far_start.strftime("%Y-%m-%d")
+submit(owner,far_url,"create",**{**yt_params,"title":"YT one shot far","start":far_start.strftime("%Y-%m-%dT%H:%M")})
+far_html=owner.req(far_url,200)
+require("YT one shot far" in far_html and "Crea / aggiorna link ora" in far_html,"far-future one-shot visible and individually publishable")
+require("Crea / aggiorna link ora" not in viewer.req(far_url,200),"viewer cannot invoke one-shot creation")
+print("PASS: far-future one-shot UI")

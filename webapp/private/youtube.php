@@ -156,10 +156,21 @@ function ytBindingAvailable(string $token,string $video,array $t): bool {
     $st=$stream['items'][0]??null;
     return is_array($st)&&($st['contentDetails']['isReusable']??false)===true&&in_array($st['status']['streamStatus']??null,['ready','inactive','created'],true);
 }
-function ytProcessOne(): string {
+function ytProcessOne(?string $onlyEvent=null): string {
     // The global advisory lock serializes worker and all editorial writes. No transaction across HTTP.
-    $j=q("SELECT j.*,e.agent_id,e.title,e.start_at,e.end_at,e.prepare_at,e.canceled,a.revoked_at FROM sc_yt_jobs j JOIN sc_schedule_events e ON e.id=j.event_id JOIN sc_agents a ON a.id=e.agent_id WHERE j.status='working' OR (j.status='queued' AND (j.operation IN ('delete','update') OR e.prepare_at<=?)) OR (j.status='staged' AND e.prepare_at<=? AND j.updated_at<=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)) ORDER BY (j.status='working') DESC,(j.operation='delete') DESC,(j.status='staged') DESC,e.prepare_at LIMIT 1",[time()+YT_HORIZON,time()+YT_BIND_AHEAD])->fetch();
-    if(!$j)return ytReplayOne()??ytMonitorOne()??'Nessuna operazione in coda nell’orizzonte di 14 giorni.';
+    // One-shots are publishable immediately, including far-future ones; a series uses the rolling horizon.
+    $now=time();$args=[$now+YT_HORIZON,$now+YT_BIND_AHEAD];
+    $where="(j.status='working' OR (j.status='queued' AND (j.operation IN ('delete','update') OR e.series_id IS NULL OR e.prepare_at<=?)) OR (j.status='staged' AND e.prepare_at<=? AND j.updated_at<=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)))";
+    if($onlyEvent!==null){
+        if(!scheduleId($onlyEvent))throw new DomainException('Evento non valido.');
+        // Explicit create-link action may not arm another event or run unrelated maintenance.
+        $where.=" AND e.id=? AND e.series_id IS NULL AND e.canceled=0 AND j.operation IN ('create','update') AND j.status IN ('queued','working')";
+        $args[]=$onlyEvent;
+    }
+    $args[]=$now+YT_BIND_AHEAD;
+    $j=q("SELECT j.*,e.agent_id,e.title,e.start_at,e.end_at,e.prepare_at,e.canceled,a.revoked_at FROM sc_yt_jobs j JOIN sc_schedule_events e ON e.id=j.event_id JOIN sc_agents a ON a.id=e.agent_id WHERE ".$where." ORDER BY (j.status='working') DESC,(j.operation='delete') DESC,(j.status='staged') DESC,(e.prepare_at<=?) DESC,(e.series_id IS NULL) DESC,e.prepare_at LIMIT 1",$args)->fetch();
+    if(!$j)return $onlyEvent!==null?'Link già creato o evento non idoneo. Ricarica il palinsesto.':(ytReplayOne()??ytMonitorOne()??'Nessuna operazione in coda.');
+
     $id=$j['event_id'];$video=$j['broadcast_id'];$op=$j['operation'];$t=ytTemplate($j['template_id']);
     if($j['status']==='working'&&!$video&&$op==='create'){
         q("UPDATE sc_yt_jobs SET status='uncertain',message='Verificare in YouTube Studio prima di ripetere la creazione.',updated_at=UTC_TIMESTAMP() WHERE event_id=?",[$id]);return 'Creazione interrotta: verifica manuale richiesta.';
@@ -213,7 +224,7 @@ function ytProcessOne(): string {
                 if(!in_array(ytLifecycle($r),['created','ready'],true))throw new DomainException('Diretta già in uso: non scollegata.');
                 ytApi($token,'liveBroadcasts/bind',['part'=>'id,contentDetails','id'=>$video],'POST');
             }
-            return 'Diretta creata; chiave da associare prima della preparazione.';
+            return 'Diretta creata. Link disponibile; chiave da associare prima della preparazione.';
         }
         if(!ytBindingAvailable($token,$video,$t)){
             q("UPDATE sc_yt_jobs SET operation='bind',status='staged',message='Chiave occupata o altro broadcast ancora associato. Nuovo controllo automatico.',updated_at=UTC_TIMESTAMP() WHERE event_id=?",[$id]);
@@ -275,8 +286,8 @@ function ytReplayOne(): ?string {
         audit('system:youtube','youtube.replay_unlisted',$j['event_id']);return 'Replay impostato come non in elenco.';
     }catch(Throwable $e){q('UPDATE sc_yt_jobs SET message=?,updated_at=UTC_TIMESTAMP() WHERE event_id=?',[ytMessage($e),$j['event_id']]);return ytMessage($e);}
 }
-function ytRun(): string {
+function ytRun(?string $onlyEvent=null): string {
     ytLock();
-    try{q('UPDATE sc_yt_settings SET last_run=UTC_TIMESTAMP() WHERE id=1');$m=ytProcessOne();return $m;}
+    try{q('UPDATE sc_yt_settings SET last_run=UTC_TIMESTAMP() WHERE id=1');$m=ytProcessOne($onlyEvent);return $m;}
     finally{ytUnlock();}
 }

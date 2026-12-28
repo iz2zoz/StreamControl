@@ -1,10 +1,10 @@
-# StreamControl — 0.4.0 alpha
+# StreamControl — 0.4.1 alpha (agent 0.4.0)
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.4.0
+## Cosa c'è nella versione 0.4.1
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
@@ -31,6 +31,7 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 - Ricette di compilazione .NET 10 e installer Inno Setup; GitHub Actions per
   test, pacchetto webapp, build Windows portabile e installer.
 
+- Evento YouTube singolo: link creato al prossimo passaggio cron o su richiesta immediata, indipendentemente dall’orizzonte delle ricorrenze. Copia URL direttamente dal palinsesto.
 - YouTube Data API v3: OAuth multicanale, chiavi riutilizzabili esistenti,
   playlist, modelli con miniatura, coda persistente, broadcast singoli e ricorrenti,
   auto start/stop, stato e replay non in elenco opzionale.
@@ -41,10 +42,12 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 **Non ancora presente:** switching remoto, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 avvisi automatici, aggiornamento remoto agent, permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.4.0 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.4.1 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 ## Aggiornamento
+
+[Guida aggiornamento 0.4.1 (solo webapp)](docs/RELEASE_0.4.1.md).
 
 [Guida per aggiornare alla 0.4.0 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.4.0.md).
 [Configurazione YouTube, cron e collaudo](docs/YOUTUBE.md).

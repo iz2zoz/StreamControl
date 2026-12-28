@@ -80,7 +80,7 @@ $GLOBALS['scYoutubeTestTransport']=static function(string $url,string $method,ar
         if($method==='POST'){
             $insertions++;if($failInsert)throw new YtHttpError(0,'transport');
             $remote=json_decode($body,true,512,JSON_THROW_ON_ERROR);
-            $remote['id']='video_fixture';$remote['snippet']['channelId']='UC_fixture';$remote['status']['lifeCycleStatus']='created';return $remote;
+            $remote['id']='video_fixture_'.$insertions;$remote['snippet']['channelId']='UC_fixture';$remote['status']['lifeCycleStatus']='created';return $remote;
         }
         if($method==='DELETE'){$remote=null;return [];}
         if(isset($p['id']))return ['items'=>$remote?[$remote]:[]];
@@ -111,3 +111,28 @@ if(ytJob($other)['status']!=='uncertain'||$insertions!==2)throw new RuntimeExcep
 ytQueueCancel($eid);ytRun();
 if(ytJob($eid)['status']!=='deleted'||$remote!==null)throw new RuntimeException('Scheduled broadcast not deleted');
 echo "PASS: ambiguous insert never repeated, managed future cancellation\n";
+
+// Far-future one-shots are publishable immediately; a recurring occurrence is not.
+$failInsert=false;
+$futureIds=[];
+foreach([['series',30,randomToken(16)],['singleA',90,null],['singleB',120,null]] as [$label,$days,$seriesId]){
+    $futureId=randomToken(16);$futureIds[$label]=$futureId;
+    $times=scheduleTimes(time()+$days*86400,60,10,1,1,2);
+    q('INSERT INTO sc_schedule_events(id,agent_id,series_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+        array_merge([$futureId,$aid,$seriesId,$label,'HD','Messa'],array_values($times)));
+    q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$futureId,$tid]);
+}
+$beforeRevision=(int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fetchColumn();
+ytRun($futureIds['series']);
+if($insertions!==2||ytJob($futureIds['series'])['status']!=='queued')throw new RuntimeException('Immediate series creation was allowed');
+ytRun($futureIds['singleB']);
+$created=ytJob($futureIds['singleB']);
+if($created['status']!=='staged'||!$created['broadcast_id']||$insertions!==3||isset($remote['contentDetails']['boundStreamId'])||ytJob($futureIds['singleA'])['status']!=='queued')
+    throw new RuntimeException('Targeted far-future one-shot not created safely');
+ytRun($futureIds['singleB']);
+if($insertions!==3||ytJob($futureIds['singleB'])['broadcast_id']!==$created['broadcast_id'])throw new RuntimeException('Targeted creation duplicated a broadcast');
+ytRun();
+if(ytJob($futureIds['singleA'])['status']!=='staged'||ytJob($futureIds['series'])['status']!=='queued'||$insertions!==4||isset($remote['contentDetails']['boundStreamId'])||
+    (int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fetchColumn()!==$beforeRevision)
+    throw new RuntimeException('Cron ignored one-shot or armed a far-future event');
+echo "PASS: immediate one-shot links at 90/120 days, recurring horizon preserved, stable ID, no encoder authorization\n";

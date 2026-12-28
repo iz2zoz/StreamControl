@@ -34,3 +34,17 @@ document.addEventListener('change', function(event){
     if(title && !title.value)title.value=o.dataset.title||'';
     if(profile)profile.value=o.dataset.profile||'';
 });
+
+// Copy the stable public watch URL; the readonly field is also usable without Clipboard API.
+document.querySelectorAll('button[data-copy-link]').forEach(button=>{
+    button.addEventListener('click',async ()=>{
+        try{
+            await navigator.clipboard.writeText(button.dataset.copyLink);
+            button.textContent='Link copiato';
+        }catch{
+            const field=button.closest('.yt-share')?.querySelector('input');
+            if(field){field.focus();field.select();}
+            button.textContent='Copia manualmente';
+        }
+    });
+});

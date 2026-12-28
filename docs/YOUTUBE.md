@@ -59,7 +59,7 @@ Documentazione ufficiale:
 ## Worker: esecuzione indipendente dal browser
 
 La dashboard ha il pulsante **Esegui ora (1 evento)**, utile per il collaudo.
-In produzione serve un cron reale ogni 1–5 minuti. L'effettiva disponibilità
+In produzione serve un cron reale ogni 1–10 minuti (Aruba Linux Basic: ogni 10 minuti). L'effettiva disponibilità
 del cron CLI dipende dal piano di hosting; verifica nel tuo pannello Aruba.
 
 Se hai un cron PHP CLI, indica il file (sostituisci il percorso assoluto):
@@ -90,9 +90,17 @@ Controlla sulla pagina YouTube l'ultimo passaggio.
 ### Ciclo di vita
 
 - Gli eventi ricorrenti sono materializzati fino a 180 giorni nel palinsesto.
-  Il worker crea i broadcast nell'orizzonte di 14 giorni; quelli più lontani
-  restano in attesa. La chiave viene associata al massimo un'ora prima
-  della preparazione OBS.
+  Il worker crea i broadcast ricorrenti nell'orizzonte di 14 giorni; quelli
+  più lontani restano in attesa. Gli **eventi singoli** si possono programmare
+  entro 366 giorni e il worker li crea sin dal prossimo passaggio, anche se
+  molto lontani. Dal palinsesto, dopo il salvataggio, premi **Crea / aggiorna
+  link ora** per elaborare esattamente quell'evento senza attendere il cron.
+  Quando titolo, descrizione, miniatura e playlist sono pronti, puoi copiare
+  l'URL YouTube; la modalità privata non lo rende accessibile a tutti.
+  Verifica il link in Studio e, con visibilità pubblica/non in elenco,
+  in una finestra anonima prima di diffonderlo.
+  La chiave viene associata al massimo un'ora prima della preparazione OBS,
+  indipendentemente da quando il broadcast è stato creato.
 - Per evitare avvii errati con stream riutilizzabili, il worker controlla
   che nessun altro broadcast attivo/futuro (anche creato in Studio) abbia
   la stessa associazione e che l'ingest non sia attivo; limita le letture
