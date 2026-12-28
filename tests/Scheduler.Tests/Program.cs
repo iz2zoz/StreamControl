@@ -7,14 +7,14 @@ var state=new ScheduleState(Revision:1,Day:(int)(t/86400),LastSync:t-60,LeaseUnt
 Check(ScheduleRules.Next(state,t-1,true) is null,"no early execution");
 Check(ScheduleRules.Next(state,t,true) is {Phase:"prepare",SkipCode:null},"prepare due offline within lease");
 Check(ScheduleRules.Next(state with{Enabled=false},t,true)?.SkipCode=="disabled","local consent");
-Check(ScheduleRules.Next(state with{LeaseUntil:t-1},t,true)?.SkipCode=="lease","expired lease");
+Check(ScheduleRules.Next(state with{LeaseUntil=t-1},t,true)?.SkipCode=="lease","expired lease");
 Check(ScheduleRules.Next(state,t+121,true)?.SkipCode=="expired","no late prepare");
 Check(ScheduleRules.Next(state,t,false) is null,"clock guard");
 var proof=new ScheduleProof(new ProcessStamp(42,123456),true);
 var prepared=state.Put(new(e.Id,e.Revision,"prepare","ok","verified",t,proof));
 Check(ScheduleRules.Next(prepared,e.StreamAt,true) is {Phase:"start",SkipCode:null},"start depends on preparation");
 var launched=prepared.Put(new(e.Id,e.Revision,"start","ok","verified",e.StreamAt,proof with{StreamStartedMs=e.StreamAt*1000}));
-Check(ScheduleRules.Next(launched with{Enabled=false,LeaseUntil:t},e.StopAt,true) is {Phase:"stop",SkipCode:null},"owned stop survives pause and expired lease");
+Check(ScheduleRules.Next(launched with{Enabled=false,LeaseUntil=t},e.StopAt,true) is {Phase:"stop",SkipCode:null},"owned stop survives pause and expired lease");
 Check(ScheduleRules.Next(launched,e.StopAt+301,true)?.SkipCode=="expired","no late stop");
 var stopped=launched.Put(new(e.Id,e.Revision,"stop","ok","verified",e.StopAt));
 Check(ScheduleRules.Next(stopped,e.CloseAt,true) is {Phase:"close",SkipCode:null},"only verified stop permits close");
