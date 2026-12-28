@@ -161,3 +161,53 @@ if(ytJob($futureIds['singleA'])['status']!=='staged'||ytJob($futureIds['series']
     (int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fetchColumn()!==$beforeRevision)
     throw new RuntimeException('Cron ignored one-shot or armed a far-future event');
 echo "PASS: immediate one-shot links at 90/120 days, recurring horizon preserved, stable ID, no encoder authorization\n";
+
+// 0.8.0: additive incident/outbox schema. All sends are local CLI mocks.
+require __DIR__.'/../webapp/private/alerts.php';
+ensureAlertsSchema();ensureAlertsSchema();
+if((int)q('SELECT COUNT(*) FROM sc_schedule_state WHERE agent_id=? AND revision=?',[$aid,$beforeRevision])->fetchColumn()!==1||
+    (int)q('SELECT COUNT(*) FROM sc_yt_jobs WHERE event_id=?',[$futureIds['singleB']])->fetchColumn()!==1)throw new RuntimeException('Alert migration modified previous schedules');
+$clock=time();$testToken='123456789:'.str_repeat('a',30);
+$cipher=seal($testToken,alKeySecret());
+if($cipher===$testToken||unseal($cipher,alKeySecret())!==$testToken)throw new RuntimeException('Alert token not encrypted');
+q("UPDATE sc_alert_settings SET telegram_enabled=1,telegram_secret=?,telegram_chat='-10012345',email_enabled=1,email_from='sc@example.invalid',email_to='operator@example.invalid' WHERE id=1",[$cipher]);
+q("INSERT INTO sc_alert_rules(scope,kind,monitor,telegram,email) VALUES(?,'agent_offline',1,1,1)",[$aid]);
+q('UPDATE sc_agents SET last_seen=FROM_UNIXTIME(?) WHERE id=?',[$clock-240,$aid]);
+define('SC_ALERT_TEST',true);
+$sent=[];$transportResult='sent';
+$GLOBALS['scAlertTransport']=static function($channel,$message)use(&$sent,&$transportResult){$sent[]=[$channel,$message];return $transportResult;};
+alRun(false,$clock);
+$first=q("SELECT * FROM sc_alert_incidents WHERE agent_id=? AND kind='agent_offline' AND active_key IS NOT NULL",[$aid])->fetch();
+if(!$first||count($sent)!==2||alSettings()['last_cron']!==null)throw new RuntimeException('Offline alert not sent twice, or manual scan changed cron');
+alRun(false,$clock+1);
+if(count($sent)!==2||(int)q("SELECT COUNT(*) FROM sc_alert_incidents WHERE agent_id=? AND kind='agent_offline'",[$aid])->fetchColumn()!==1)throw new RuntimeException('Duplicate alert on persistent offline');
+q('UPDATE sc_agents SET last_seen=FROM_UNIXTIME(?) WHERE id=?',[$clock+2,$aid]);
+alRun(true,$clock+2);
+if(count($sent)!==4||(int)alSettings()['last_cron']!==$clock+2||q('SELECT resolution FROM sc_alert_incidents WHERE id=?',[$first['id']])->fetchColumn()!=='recovered')throw new RuntimeException('Recovery or cron confirmation missing');
+$transportResult='uncertain';q('UPDATE sc_agents SET last_seen=FROM_UNIXTIME(?) WHERE id=?',[$clock-240,$aid]);alRun(false,$clock+3);
+if(count($sent)!==6)throw new RuntimeException('Repeated incident was not distinct');
+$second=q("SELECT id FROM sc_alert_incidents WHERE agent_id=? AND kind='agent_offline' AND active_key IS NOT NULL",[$aid])->fetchColumn();
+alRun(false,$clock+400);
+if(count($sent)!==6||(int)q("SELECT COUNT(*) FROM sc_alert_outbox WHERE incident_id=? AND status='uncertain'",[$second])->fetchColumn()!==2)throw new RuntimeException('Ambiguous delivery duplicated');
+q('UPDATE sc_agents SET last_seen=FROM_UNIXTIME(?) WHERE id=?',[$clock+401,$aid]);alRun(false,$clock+401);
+if(count($sent)!==6)throw new RuntimeException('Recovery sent without accepted opening');
+echo "PASS: alarm migration, encrypted token, offline deduplication, recovery, ambiguous-send guard, cron recorded only on automatic pass\n";
+
+$transportResult='retry';
+q('UPDATE sc_agents SET last_seen=FROM_UNIXTIME(?) WHERE id=?',[$clock-240,$aid]);
+alRun(false,$clock+402);
+if(count($sent)!==8)throw new RuntimeException('Known-rejection retry not recorded');
+alRun(false,$clock+403);
+if(count($sent)!==8)throw new RuntimeException('Retry happened before backoff');
+$transportResult='sent';alRun(false,$clock+702);
+if(count($sent)!==10)throw new RuntimeException('Known rejection not retried after backoff');
+q('UPDATE sc_agents SET last_seen=FROM_UNIXTIME(?) WHERE id=?',[$clock+703,$aid]);alRun(false,$clock+703);
+if(count($sent)!==12)throw new RuntimeException('Recovery after successful retry missing');
+q("INSERT INTO sc_alert_rules(scope,kind,monitor,telegram,email) VALUES(?,'youtube_error',1,0,1)",[$aid]);
+alRun(false,$clock+704);
+$ytIncident=q("SELECT id FROM sc_alert_incidents WHERE event_id=? AND kind='youtube_error' AND active_key IS NOT NULL",[$other])->fetchColumn();
+if(!$ytIncident||count($sent)!==13)throw new RuntimeException('Existing future YouTube error not notified when enabled');
+q("UPDATE sc_yt_jobs SET status='ready' WHERE event_id=?",[$other]);
+alRun(false,$clock+705);
+if(q('SELECT resolution FROM sc_alert_incidents WHERE id=?',[$ytIncident])->fetchColumn()!=='recovered'||count($sent)!==14)throw new RuntimeException('Future broadcast repair not seen outside event window');
+echo "PASS: bounded retry backoff and future YouTube error recovery\n";

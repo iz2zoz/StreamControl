@@ -186,3 +186,25 @@ form.switch-select-regie:not(.inline):not(.logout)>button:not(.ghost){width:auto
 .yt-chat-actions form,.yt-chat-actions label{margin:0}
 .yt-chat-panel .section-head{margin-bottom:0}
 @media(max-width:600px){.yt-chat-actions>*{flex:1 1 100%}.yt-chat-actions button{width:100%;white-space:normal}}
+
+/* Alert center / responsive configuration */
+.alert-dashboard{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:18px;padding:14px 20px}
+.alert-dashboard .page-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.alert-metrics .metric span:last-child{font-size:14px}
+.alerts-config-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.alerts-config-grid .setup-mini-card{display:block;min-width:0}
+.alerts-config-grid .hint{overflow-wrap:anywhere}
+.alerts-select{align-items:end;gap:12px;margin-bottom:18px}
+.alerts-select label{margin:0;min-width:180px;flex:0 1 auto}
+.alerts-rules .table-wrap{margin-bottom:14px}
+.alerts-rules th:not(:first-child),.alerts-rules td:not(:first-child){text-align:center;min-width:105px}
+.alerts-rules input.alert-check{width:19px;height:19px;margin:0;accent-color:var(--accent);cursor:pointer}
+.alerts-list{display:grid;gap:12px}
+.alert-item{display:block;min-width:0;overflow-wrap:anywhere}
+.alert-item .section-head{flex-wrap:wrap;margin-bottom:8px}
+.alert-item .section-head p{margin:4px 0 0}
+.alert-item>p{margin:0 0 8px}
+.alert-links{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:13px}
+.alert-deliveries{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
+@media(max-width:700px){.alerts-config-grid{grid-template-columns:1fr}.alerts-select label{min-width:0;flex:1 1 100%}.alerts-select button{width:100%}.alert-dashboard .page-actions{width:100%}}
+.alert-delivery-summary{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.alert-delivery-summary .badge{white-space:normal}

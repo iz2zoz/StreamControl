@@ -29,7 +29,7 @@ internal sealed class ApiException(string message, HttpStatusCode status) : Exce
 }
 internal sealed class AgentApi : IDisposable
 {
-    public const string Version = "0.7.1";
+    public const string Version = "0.8.0";
     private readonly HttpClient _client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,

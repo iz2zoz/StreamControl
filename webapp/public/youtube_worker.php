@@ -5,6 +5,9 @@ $isCli=PHP_SAPI==='cli';
 if($isCli){$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='POST';}
 require dirname(__DIR__).'/private/bootstrap.php';
 require dirname(__DIR__).'/private/schedule.php';
+require dirname(__DIR__).'/private/accounts.php';
+require dirname(__DIR__).'/private/obs.php';
+require dirname(__DIR__).'/private/alerts.php';
 require dirname(__DIR__).'/private/youtube.php';
 header('Content-Type: application/json; charset=utf-8');
 if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit('{"error":"method"}');}
@@ -16,6 +19,13 @@ if(!$isCli){
     $s=ytSettings();
     if(!$s||!is_string($s['cron_hash'])||!hash_equals($s['cron_hash'],tokenHash($token))){http_response_code(401);exit('{"error":"unauthorized"}');}
 }
-ensureYoutubeSchema();
-try{echo json_encode(['message'=>ytRun()],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);}
-catch(DomainException $e){http_response_code(409);echo json_encode(['error'=>$e->getMessage()],JSON_UNESCAPED_UNICODE);}
+// The alert pass is independent of YouTube (including installations with no OAuth).
+// Preserve the original HTTP authorization and YouTube response field.
+$reply=[];$status=200;
+try{ensureYoutubeSchema();$reply['message']=ytRun();}
+catch(DomainException $e){$status=409;$reply['error']=$e->getMessage();}
+catch(Throwable $e){$status=500;$reply['error']='youtube_error';error_log('StreamControl YouTube worker: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());}
+try{$reply['alerts']=alRun(true);}
+catch(DomainException $e){if($status===200)$status=409;$reply['alerts_error']=$e->getMessage();}
+catch(Throwable $e){if($status===200)$status=500;$reply['alerts_error']='monitor_error';error_log('StreamControl alerts worker: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());}
+http_response_code($status);echo json_encode($reply,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

@@ -5,6 +5,7 @@ require dirname(__DIR__) . '/private/view.php';
 require dirname(__DIR__) . '/private/accounts.php';
 require dirname(__DIR__).'/private/obs.php';
 require dirname(__DIR__).'/private/schedule.php';
+require dirname(__DIR__).'/private/alerts.php';
 requireAccountsSchema();ensureObsSchema();
 sessionInit($_SERVER['REQUEST_METHOD'] !== 'GET' || ($_GET['poll'] ?? '') !== '1');
 $error = '';
@@ -116,7 +117,9 @@ if ($view === 'audit'): ?>
 <?php foreach(q('SELECT * FROM sc_audit ORDER BY id DESC LIMIT 100')->fetchAll() as $item): ?><tr><td><?= e(localDate($item['created_at'])) ?></td><td><?= e($item['actor']) ?></td><td><?= e($item['action']) ?></td><td class="mono"><?= e($item['subject']) ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
 <?php else:
-ensureScheduleSchema();
+ensureScheduleSchema();$alertSummary=null;
+try{ensureAlertsSchema();$alertSummary=alSummary(time());}
+catch(Throwable $e){error_log('StreamControl alerts dashboard: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());}
 $activeOverrides=[];foreach(q("SELECT agent_id,current_json FROM sc_override_state WHERE current_json IS NOT NULL")->fetchAll() as $o)if($v=overrideDecode($o['current_json']))$activeOverrides[$o['agent_id']]=$v;
 $nextEvents=[];
 foreach(q('SELECT id,agent_id,title,start_at,prepare_at FROM sc_schedule_events WHERE canceled=0 AND close_at>=? ORDER BY prepare_at,id',[time()])->fetchAll() as $ev)
@@ -129,6 +132,10 @@ foreach($agents as &$agent) { $agent['status'] = statusOf($agent['last_seen'],$a
 ?>
 <div class="heading"><div><p class="eyebrow">Centro operativo</p><h1>Regie di streaming</h1><p>Stato delle postazioni associate · <?= e(localDate(gmdate('Y-m-d H:i:s'))) ?></p></div><a class="button secondary" href="index.php">Aggiorna</a></div>
 <?php notice($error); notice($flash,'success'); ?>
+<?php if($alertSummary!==null): ?><div class="panel alert-dashboard"><div><strong>Allarmi</strong><small><?= $alertSummary['last_scan']?e('Ultimo controllo '.scheduleDate((int)$alertSummary['last_scan'])):'In attesa del primo controllo' ?></small></div><div class="page-actions">
+<span class="badge <?= $alertSummary['critical']?'offline':'online' ?>"><?= e($alertSummary['critical']) ?> critici</span><span class="badge <?= $alertSummary['open']-$alertSummary['critical']?'stale':'online' ?>"><?= e($alertSummary['open']-$alertSummary['critical']) ?> avvisi</span>
+<?php if($alertSummary['late']): ?><span class="badge offline">Cron in ritardo</span><?php endif; ?>
+<a class="button secondary" href="alerts.php">Centro allarmi</a></div></div><?php else: ?><p class="notice error">Monitoraggio allarmi non disponibile. Verifica permessi database e log PHP; la gestione delle regie resta disponibile.</p><?php endif; ?>
 <section class="metrics" aria-label="Riepilogo regie">
 <?php foreach(['online','stale','offline','revoked'] as $s): ?>
 <div class="panel metric"><span class="badge <?= e($s) ?>"><?= e($labels[$s]) ?></span><strong><?= e($counts[$s]) ?></strong><span>postazioni</span></div>

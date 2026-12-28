@@ -8,8 +8,10 @@ require dirname(__DIR__).'/private/view.php';
 requireAccountsSchema();sessionInit();$user=requireUser();
 if(!canManageRegies($user)){http_response_code(403);exit('Operazione non autorizzata.');}
 $tabs=['regie'=>'Associa regia','youtube'=>'Associa YouTube','cron'=>'Cron','guida'=>'Guida Google Cloud'];
+if(isAdmin($user))$tabs['notifiche']='Notifiche';
 $tab=$_GET['tab']??'regie';
 if(!is_string($tab)||!isset($tabs[$tab]))$tab='regie';
+if($tab==='notifiche'&&$_SERVER['REQUEST_METHOD']==='GET')redirect('alerts_setup.php');
 $error='';$notice='';$cronKey='';
 if($tab==='youtube'){
     $error=(string)($_SESSION['yt_error']??'');$notice=(string)($_SESSION['yt_notice']??'');
@@ -107,7 +109,7 @@ pageStart('Setup sistema',true);
 <?php elseif($tab==='cron'): ?>
 <section class="panel"><div class="section-head setup-section-head"><h2>Sincronizzazione automatica</h2><span class="badge <?= $s&&$s['last_run']?'online':'waiting' ?>"><?= $s&&$s['last_run']?'Ultimo passaggio registrato':'In attesa' ?></span></div>
 <p><?= $s&&$s['last_run']?e('Ultimo passaggio: '.localDate($s['last_run'])):'Nessuna esecuzione registrata' ?></p>
-<h3>Processo PHP su hosting</h3><p>Configura il processo cron per eseguire il file <code>public/youtube_worker.php</code> dal percorso reale di StreamControl. Su Aruba Hosting Linux puoi scegliere un intervallo di 10 minuti.</p>
+<h3>Processo PHP su hosting</h3><p>Configura il processo cron per eseguire il file <code>public/youtube_worker.php</code> dal percorso reale di StreamControl. Su Aruba Hosting Linux puoi scegliere un intervallo di 10 minuti. Dalla 0.8.0 lo stesso processo controlla anche gli allarmi. <a href="alerts.php">Centro allarmi</a>.</p>
 <pre class="secret">php /percorso/SC/public/youtube_worker.php</pre><p class="hint">Adatta il percorso assoluto e il comando al pannello hosting. Il cron PHP locale non richiede una chiave HTTPS. <a href="https://guide.aruba.it/hosting-e-domini/hosting/hosting-linux/pannello-controllo-linux/processi-cron" target="_blank" rel="noopener noreferrer">Guida Aruba</a>.</p>
 <div class="setup-divider"><h3>Alternativa: cron HTTPS esterno</h3><p>Invia una richiesta POST all’endpoint con l’header <code>X-StreamControl-Cron</code>. Non inserire la chiave nell’URL.</p><pre class="secret"><?= e(rtrim($cfg['base_url'],'/').'/youtube_worker.php') ?></pre>
 <?php if(isAdmin($user)&&$s): ?><form method="post" action="system_setup.php?tab=cron" class="setup-actions"><?= csrfField() ?><button class="secondary" name="action" value="cron_key" data-confirm="Generare una nuova chiave cron? La precedente verrà invalidata.">Genera chiave cron HTTPS</button></form>

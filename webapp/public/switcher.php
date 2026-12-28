@@ -69,5 +69,5 @@ pageStart('Regia live',true);
 </section>
 </div>
 <noscript><p>Abilita JavaScript per utilizzare la regia live.</p></noscript>
-<script src="assets/switcher.js?v=0.7.1" defer></script>
+<script src="assets/switcher.js?v=0.8.0" defer></script>
 <?php endif; pageEnd(); ?>

@@ -19,11 +19,12 @@ def code(secret, counter=None):
 
 class Client:
     def __init__(self): self.cookie = ""
-    def req(self, path, status, *, form=None, body=None, token=None, tls=True, method=None):
+    def req(self, path, status, *, form=None, body=None, token=None, tls=True, method=None, cron=None):
         headers = {}
         if tls: headers["X-SC-Test-TLS"] = "yes" # SOLO router CI, non simula TLS reale
         if self.cookie: headers["Cookie"] = self.cookie
         if token: headers["X-StreamControl-Token"] = token
+        if cron: headers["X-StreamControl-Cron"] = cron
         if form is not None:
             data = urlencode(form); headers["Content-Type"]="application/x-www-form-urlencoded"
         elif body is not None:
@@ -752,3 +753,40 @@ if not any(path.exists() or path.is_symlink() for path in all_theme_files):
         for path in created:path.unlink(missing_ok=True)
 else:
     print("PASS: existing personal theme assets left untouched (isolated combinations covered by theme_test.php)")
+
+# 0.8.0: alerts authorized administration, secret redaction, filtering and safe initial configuration.
+alerts_url="/alerts.php"
+alerts_setup="/alerts_setup.php"
+Client().req(alerts_url,303)
+Client().req("/alerts_worker.php",405)
+Client().req("/alerts_worker.php",401,form={})
+viewer.req(alerts_url,200)
+viewer.req(alerts_setup,403)
+viewer_csrf,_=viewer.csrf()
+viewer.req(alerts_url,403,form={"csrf":viewer_csrf,"action":"scan"})
+owner.req(alerts_url,403,form={"csrf":"bad","action":"scan"})
+csrf,setup_html=owner.csrf(alerts_setup)
+require("Telegram" in setup_html and "E-mail" in setup_html and "Regole di monitoraggio" in setup_html,"notification setup available to administrator")
+fake_token="123456789:"+("X"*30)
+owner.req(alerts_setup,303,form={"csrf":csrf,"action":"settings","cron_minutes":"60","telegram_token":fake_token,
+                               "telegram_chat":"-100123456789","email_from":"sc@example.invalid","email_to":"notify@example.invalid"})
+setup_html=owner.req(alerts_setup,200)
+require(fake_token not in setup_html and "Token salvato" in setup_html,"Telegram bot token never echoed")
+owner.req(alerts_setup,403,form={"csrf":"bad","action":"settings"})
+# Disable notifications globally; only monitor offline and use an explicit rule for the known agent.
+owner.req(alerts_setup,303,form={"csrf":csrf,"action":"rules","scope":obs_info["agent_id"],"monitor[]":"agent_offline"})
+require("Regole personalizzate" in owner.req(alerts_setup+"?regia="+obs_info["agent_id"],200),"per-regia alert rules saved")
+submit(owner,alerts_url,"scan")
+page=owner.req(alerts_url,200)
+require("Centro allarmi" in page and "Controllo completato" in page,"manual scan succeeds without outbound notifications")
+require("Centro allarmi" in owner.req("/index.php",200),"dashboard links to alert center")
+cron_page=submit(owner,"/system_setup.php?tab=cron","cron_key",expected=200)
+cron_key=re.search(r'<pre class="secret">([a-f0-9]{64})</pre>',cron_page)[1]
+Client().req("/alerts_worker.php",401,form={},cron="f"*64)
+# A valid watchdog request performs a scan, without contacting Google or claiming to be the primary cron.
+watchdog=json.loads(Client().req("/alerts_worker.php",200,form={},cron=cron_key))
+require("alerts" in watchdog and watchdog["cron_late"] is False and "Nessun passaggio automatico" in owner.req(alerts_url,200),
+        "authenticated independent watchdog never updates main cron timestamp")
+owner.req(alerts_setup,303,form={"csrf":csrf,"action":"reset_rules","scope":obs_info["agent_id"]})
+require("usa i predefiniti" in owner.req(alerts_setup+"?regia="+obs_info["agent_id"],200),"per-regia rules reset")
+print("PASS: alerts permissions, redacted credential, per-regia inheritance and manual scan")

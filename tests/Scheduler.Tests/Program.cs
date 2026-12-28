@@ -1,5 +1,13 @@
 using StreamControl.Agent;
 static void Check(bool test,string message){if(!test)throw new Exception(message);Console.WriteLine("PASS: "+message);}
+// Validate the real loaded native SQLite version, not only the NuGet package label.
+using(var connection=new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:")){
+    connection.Open();
+    using var versionCommand=connection.CreateCommand();
+    versionCommand.CommandText="SELECT sqlite_version()";
+    var sqliteVersion=Version.Parse((string)versionCommand.ExecuteScalar()!);
+    Check(sqliteVersion>=new Version(3,53,4),"patched native SQLite loaded: "+sqliteVersion);
+}
 long t=1800000000;
 var e=new ScheduledEvent(new string('a',32),1,"Messa","HD","Regia",t+600,t+4200,t,t+480,t+4260,t+4380,true,false);
 Check(ScheduleRules.Valid(e),"event bounds");

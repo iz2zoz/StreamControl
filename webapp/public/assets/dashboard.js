@@ -5,7 +5,7 @@ document.querySelectorAll('form:has(input[name="action"][value="revoke"])').forE
     });
 });
 // Non aggiornare mentre si copia un codice, si modifica un campo o si naviga altrove.
-if (document.querySelector('.metrics') && !document.querySelector('.pairing-result')) {
+if (document.querySelector('.metrics:not(.alert-metrics)') && !document.querySelector('.pairing-result')) {
     setInterval(() => {
         const input = document.activeElement;
         if (!document.hidden && (document.querySelector('input[name="label"]')?.value.trim() || '') === '' &&

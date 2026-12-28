@@ -1,0 +1,55 @@
+CREATE TABLE IF NOT EXISTS sc_alert_settings (
+ id TINYINT PRIMARY KEY,
+ created_at BIGINT NOT NULL,
+ last_cron BIGINT NULL,
+ last_scan BIGINT NULL,
+ cron_minutes SMALLINT NOT NULL DEFAULT 10,
+ telegram_enabled TINYINT NOT NULL DEFAULT 0,
+ telegram_secret TEXT NULL,
+ telegram_chat VARCHAR(80) NOT NULL DEFAULT '',
+ email_enabled TINYINT NOT NULL DEFAULT 0,
+ email_from VARCHAR(254) NOT NULL DEFAULT '',
+ email_to VARCHAR(254) NOT NULL DEFAULT '',
+ config_version INT UNSIGNED NOT NULL DEFAULT 1
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_alert_rules (
+ scope CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ kind VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ monitor TINYINT NOT NULL DEFAULT 1,
+ telegram TINYINT NOT NULL DEFAULT 0,
+ email TINYINT NOT NULL DEFAULT 0,
+ PRIMARY KEY(scope,kind)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_alert_incidents (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ active_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL UNIQUE,
+ kind VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ agent_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
+ event_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
+ agent_label VARCHAR(100) NOT NULL DEFAULT '',
+ event_label VARCHAR(200) NOT NULL DEFAULT '',
+ detail VARCHAR(512) NOT NULL,
+ opened_at BIGINT NOT NULL,
+ seen_at BIGINT NOT NULL,
+ resolved_at BIGINT NULL,
+ resolution VARCHAR(16) CHARACTER SET ascii NULL,
+ INDEX(agent_id,resolved_at),
+ INDEX(resolved_at,opened_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_alert_outbox (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ incident_id BIGINT UNSIGNED NOT NULL,
+ transition VARCHAR(12) CHARACTER SET ascii NOT NULL,
+ channel VARCHAR(12) CHARACTER SET ascii NOT NULL,
+ config_version INT UNSIGNED NOT NULL,
+ status VARCHAR(16) CHARACTER SET ascii NOT NULL DEFAULT 'queued',
+ attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+ next_at BIGINT NOT NULL,
+ updated_at BIGINT NOT NULL,
+ UNIQUE(incident_id,transition,channel),
+ INDEX(status,next_at),
+ FOREIGN KEY(incident_id) REFERENCES sc_alert_incidents(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
