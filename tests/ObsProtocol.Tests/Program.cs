@@ -29,6 +29,20 @@ var retained=cache.Update(new ObsDetails(),DateTimeOffset.UtcNow);
 if(retained.Profiles?.Names.Length!=2||retained.Collections?.Names.Length!=1||
     retained.ForHeartbeat(new ObsDetails{Profiles=["HD"]}).Profiles is not null||
     retained.ForHeartbeat(null).Profiles is null)throw new Exception("Catalog cache lost or duplicated.");
+using var sceneJson=JsonDocument.Parse("""{"currentProgramSceneName":"Camera","currentPreviewSceneName":"RVM","scenes":[{"sceneName":"Camera"},{"sceneName":"RVM"},{"sceneName":"Tappo"}]}""");
+using var transitionJson=JsonDocument.Parse("""{"currentSceneTransitionName":"Fade","transitions":[{"transitionName":"Cut"},{"transitionName":"Fade"}]}""");
+var sw=ObsSwitching.Parse("Messa",true,sceneJson.RootElement,transitionJson.RootElement,1)??throw new Exception("Switch catalog missing");
+if(!ObsSwitching.Allowed(sw,"take","RVM",sw.Context)||!ObsSwitching.Allowed(sw,"set_preview","Tappo",sw.Context)||
+   !ObsSwitching.Allowed(sw,"set_transition","Cut",sw.Context)||ObsSwitching.Allowed(sw,"set_program","RVM",sw.Context)||
+   ObsSwitching.Allowed(sw,"take","Camera",sw.Context)||ObsSwitching.Allowed(sw,"take","RVM",sw.Context with {Preview="Tappo"})||
+   ObsSwitching.Allowed(sw with {Stable=false},"take","RVM",sw.Context)||ObsSwitching.Allowed(sw,"set_preview","Missing",sw.Context))
+    throw new Exception("Switch guard mismatch.");
+var off=ObsSwitching.Parse("Messa",false,sceneJson.RootElement,transitionJson.RootElement,1)!;
+if(!ObsSwitching.Allowed(off,"set_program","RVM",off.Context)||ObsSwitching.Allowed(off,"take","RVM",off.Context))
+    throw new Exception("Studio mode guard mismatch.");
+var afterSwitch=sw with {Context=sw.Context with {Program="RVM",Preview="Camera"}};
+if(!ObsSwitching.Reached(afterSwitch,"take","RVM",sw.Context)||ObsSwitching.Reached(afterSwitch with {Stable=false},"take","RVM",sw.Context)||
+   ObsSwitching.Reached(sw,"take","RVM",sw.Context))throw new Exception("Verified Program guard mismatch.");
 var builder=WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 var app=builder.Build();
@@ -75,6 +89,27 @@ app.Run(async context=>{
        shotArgs.GetProperty("imageFormat").GetString()!="jpg"||shotArgs.GetProperty("imageWidth").GetInt32()!=320||
        shotArgs.GetProperty("imageCompressionQuality").GetInt32()!=45)throw new Exception("Screenshot request mismatch.");
     await Send(ws,new {op=7,d=new {requestType="GetSourceScreenshot",requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100},responseData=new {imageData="fixture"}}},cancel.Token);
+    foreach(var type in new[]{"GetSceneCollectionList","GetStudioModeEnabled","GetSceneTransitionList","GetStudioModeEnabled","GetSceneCollectionList","GetSceneList","GetCurrentSceneTransitionCursor"}){
+        var query=await Receive(ws,cancel.Token);d=query.GetProperty("d");
+        if(d.GetProperty("requestType").GetString()!=type||d.TryGetProperty("requestData",out _))throw new Exception("Switch query mismatch: "+type);
+        object response=type switch{
+            "GetSceneCollectionList"=>new {currentSceneCollectionName="Messa",sceneCollections=new[]{"Messa"}},
+            "GetStudioModeEnabled"=>new {studioModeEnabled=true},
+            "GetSceneTransitionList"=>transitionJson.RootElement,
+            "GetSceneList"=>sceneJson.RootElement,
+            _=>new {transitionCursor=1.0}
+        };
+        await Send(ws,new {op=7,d=new {requestType=type,requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100},responseData=response}},cancel.Token);
+    }
+    foreach(var (type,key,target) in new[]{("SetCurrentPreviewScene","sceneName","RVM"),("SetCurrentProgramScene","sceneName","Camera"),("SetCurrentSceneTransition","transitionName","Cut")}){
+        d=(await Receive(ws,cancel.Token)).GetProperty("d");
+        if(d.GetProperty("requestType").GetString()!=type||d.GetProperty("requestData").GetProperty(key).GetString()!=target)
+            throw new Exception("Switch request arguments mismatch.");
+        await Send(ws,new {op=7,d=new {requestType=type,requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100}}},cancel.Token);
+    }
+    d=(await Receive(ws,cancel.Token)).GetProperty("d");
+    if(d.GetProperty("requestType").GetString()!="TriggerStudioModeTransition"||d.TryGetProperty("requestData",out _))throw new Exception("TAKE request mismatch.");
+    await Send(ws,new {op=7,d=new {requestType="TriggerStudioModeTransition",requestId=d.GetProperty("requestId").GetString(),requestStatus=new {result=true,code=100}}},cancel.Token);
     var next=await Receive(ws,cancel.Token);
     await Send(ws,new {op=7,d=new {requestType="StartStream",requestId="wrong-id",requestStatus=new {result=true,code=100}}},cancel.Token);
 });
@@ -96,7 +131,18 @@ try{
     await client.RequestAsync("SetCurrentSceneCollection",cancel.Token,"Regia 2");
     var screenshot=await client.RequestAsync("GetSourceScreenshot",cancel.Token,"Program test");
     if(screenshot.GetProperty("imageData").GetString()!="fixture")throw new Exception("Screenshot response mismatch.");
+    var stateRead=await ObsSwitching.ReadAsync(client,cancel.Token);
+    if(stateRead is null||stateRead.Context!=sw.Context||!stateRead.Stable||!stateRead.Scenes.SequenceEqual(sw.Scenes))
+        throw new Exception("Live switch-state RPC mismatch.");
+    try{await client.RequestAsync("TriggerStudioModeTransition",cancel.Token,"RVM");throw new Exception("TAKE with arbitrary parameter accepted");}
+    catch(ArgumentException){}
+    try{await client.RequestAsync("SetCurrentPreviewScene",cancel.Token);throw new Exception("Missing scene accepted");}
+    catch(ArgumentException){}
+    await client.RequestAsync("SetCurrentPreviewScene",cancel.Token,"RVM");
+    await client.RequestAsync("SetCurrentProgramScene",cancel.Token,"Camera");
+    await client.RequestAsync("SetCurrentSceneTransition",cancel.Token,"Cut");
+    await client.RequestAsync("TriggerStudioModeTransition",cancel.Token);
     try{await client.RequestAsync("StartStream",cancel.Token);throw new Exception("Unexpected mismatched response accepted");}
     catch(InvalidDataException){}
-    Console.WriteLine("PASS: OBS auth, WebSocket handshake, status, catalog selection, allowlist, response correlation and telemetry deltas");
+    Console.WriteLine("PASS: OBS auth, WebSocket handshake, status, catalog selection, allowlist, response correlation, telemetry deltas and guarded switch-state RPCs");
 }finally{await app.StopAsync(CancellationToken.None);await app.DisposeAsync();}

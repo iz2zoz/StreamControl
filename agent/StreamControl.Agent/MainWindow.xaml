@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.4.0 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.5.0 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -47,6 +47,7 @@
        <Button DockPanel.Dock="Right" x:Name="ObsCollectionApply" Click="ObsSelection_Click" Tag="set_collection" Content="Applica raccolta" IsEnabled="False" Margin="8,0,0,0"/>
        <ComboBox x:Name="ObsCollectionBox" AutomationProperties.Name="Raccolta scene OBS" IsEditable="False" MinHeight="38" VerticalContentAlignment="Center"/>
       </DockPanel>
+      <TextBlock x:Name="ObsSwitchText" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,10" TextWrapping="Wrap"/>
       <TextBlock x:Name="ObsTelemetryText" Text="Telemetria: in attesa di campioni" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,12"/>
 
      </StackPanel>
@@ -113,6 +114,8 @@
         <PasswordBox x:Name="ObsPasswordBox" MaxLength="512" Margin="0,0,0,12"/>
         <CheckBox x:Name="ObsRemoteBox" Content="Consenti il controllo OBS dalla dashboard centrale" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
         <CheckBox x:Name="ObsSelectionRemoteBox" Content="Consenti anche il cambio remoto di profilo e raccolta scene" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
+        <CheckBox x:Name="ObsSwitchRemoteBox" Content="Consenti switching remoto anche durante le dirette" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
+        <Button Click="DisableRemoteSwitch_Click" Content="Disattiva solo switching remoto" HorizontalAlignment="Left" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,0,12"/>
         <CheckBox x:Name="MultiviewBox" Content="Consenti miniature Program e Preview nella Multiview centrale" Foreground="{StaticResource TextBrush}" Margin="0,0,0,8"/>
         <TextBlock Text="Le immagini vengono inviate soltanto quando la pagina Multiview è consultata. Anche la Preview può contenere materiale riservato." FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,12"/>
         <TextBlock Text="Scheda di rete da monitorare (upload/download)" FontWeight="SemiBold" Margin="0,0,0,6"/>

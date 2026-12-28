@@ -31,7 +31,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             audit('user:'.$user['id'],'obs.canceled',$command);
             $message='Comando annullato prima della consegna.';
         }else{
-            if(!isset(OBS_ACTIONS[$action]))throw new DomainException('Comando sconosciuto.');
+            if(!isset(OBS_ACTIONS[$action])||obsSwitchAction($action))throw new DomainException('Comando sconosciuto.');
             $snapshot=q('SELECT * FROM sc_obs_status WHERE agent_id=?',[$id])->fetch();
             $detailRow=q('SELECT * FROM sc_obs_details WHERE agent_id=?',[$id])->fetch()?:null;
             $details=obsDecodeDetails($detailRow);
@@ -60,7 +60,7 @@ $health=obsHealth($fresh?$s['state']:'unknown',$details);
 $history=q('SELECT c.*,u.email,t.target_name FROM sc_obs_commands c JOIN sc_users u ON u.id=c.actor_id LEFT JOIN sc_obs_command_targets t ON t.command_id=c.id WHERE c.agent_id=? ORDER BY c.created_at DESC,c.id DESC LIMIT 50',[$id])->fetchAll();
 pageStart('Controllo OBS',true);
 ?>
-<div class="heading"><div><h1><?= e($agent['label']) ?></h1><p><?= e($agent['hostname']) ?> · Agent <?= e($agent['agent_version']) ?></p></div><a class="button secondary" href="index.php">Torna alle regie</a></div>
+<div class="heading"><div><h1><?= e($agent['label']) ?></h1><p><?= e($agent['hostname']) ?> · Agent <?= e($agent['agent_version']) ?></p></div><div class="page-actions"><a class="button" href="switcher.php?agent=<?= e($id) ?>">Regia live</a><a class="button secondary" href="index.php">Torna alle regie</a></div></div>
 <?php notice($error);notice($message,'success'); ?>
 <div class="layout" data-obs-refresh="<?= e($url) ?>">
 <section class="panel"><div class="section-head"><h2>Stato OBS</h2><span class="badge <?= $fresh&&in_array($s['state'],['ready','streaming'],true)?'online':'stale' ?>"><?= $fresh?e(OBS_STATES[$s['state']]??'Sconosciuto'):'Stato non aggiornato' ?></span></div>
@@ -79,7 +79,7 @@ pageStart('Controllo OBS',true);
 <?php elseif($pending): ?><p>Comando <strong><?= e(OBS_ACTIONS[$pending['action']]) ?></strong> · <?= e(obsCommandLabel($pending)) ?>.</p>
 <?php if($pending['dispatched_at']===null): ?><form method="post"><?= csrfField() ?><input type="hidden" name="command_id" value="<?= e($pending['id']) ?>"><button class="ghost" name="action" value="cancel_command">Annulla comando</button></form><?php endif; ?>
 <?php else: ?><div class="obs-actions">
-<?php foreach(OBS_ACTIONS as $code=>$label): if(obsSelection($code))continue; ?><form method="post"><?= csrfField() ?><button name="action" value="<?= e($code) ?>" <?= obsAllowed($s,$code)?'':'disabled' ?> <?= in_array($code,['close','start_stream','stop_stream'],true)?'data-confirm="'.e($label.' sulla regia '.$agent['label'].'?').'"':'' ?>><?= e($label) ?></button></form><?php endforeach; ?>
+<?php foreach(OBS_ACTIONS as $code=>$label): if(obsSelection($code)||obsSwitchAction($code))continue; ?><form method="post"><?= csrfField() ?><button name="action" value="<?= e($code) ?>" <?= obsAllowed($s,$code)?'':'disabled' ?> <?= in_array($code,['close','start_stream','stop_stream'],true)?'data-confirm="'.e($label.' sulla regia '.$agent['label'].'?').'"':'' ?>><?= e($label) ?></button></form><?php endforeach; ?>
 </div>
 <h3 class="setup-next">Configurazione OBS</h3>
 <?php if($details===null): ?><p class="hint">Catalogo non disponibile: apri OBS per aggiornare il catalogo live.</p>

@@ -6,6 +6,7 @@ require dirname(__DIR__).'/private/obs.php';
 require dirname(__DIR__).'/private/multiview.php';
 require dirname(__DIR__).'/private/schedule.php';
 require dirname(__DIR__).'/private/youtube.php';
+require dirname(__DIR__).'/private/youtube_template_catalog.php';
 require dirname(__DIR__).'/private/view.php';
 requireAccountsSchema();sessionInit();$user=requireUser();ensureObsSchema();ensureYoutubeSchema();
 $error=(string)($_SESSION['yt_error']??'');$notice=(string)($_SESSION['yt_notice']??'');unset($_SESSION['yt_error'],$_SESSION['yt_notice']);
@@ -36,11 +37,10 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     else{$remote=ytPoll($channel);$remoteChannel=$channel;$notice='Stato dirette aggiornato.';}
                 }elseif($action==='template'){
                     $channel=field('channel');$agent=field('agent');$profile=field('profile');$stream=field('stream');$playlist=field('playlist');
-                    $c=ytId($channel,64)?q('SELECT * FROM sc_yt_channels WHERE id=?',[$channel])->fetch():false;
-                    if(!$c||!scheduleId($agent)||!q('SELECT id FROM sc_agents WHERE id=? AND revoked_at IS NULL',[$agent])->fetchColumn())throw new DomainException('Canale o regia non validi.');
-                    $inv=ytInventoryStored($c);$catalog=catalogForAgent($agent);
-                    if(!ytId($stream)||!in_array($stream,array_column($inv['streams'],'id'),true)||!obsNameValid($profile)||!in_array($profile,$catalog['profiles']['names']??[],true))throw new DomainException('Chiave o profilo OBS non presenti nei cataloghi.');
-                    if($playlist!==''&&(!ytId($playlist)||!in_array($playlist,array_column($inv['playlists'],'id'),true)))throw new DomainException('Playlist non valida.');
+                    $loaded=ytModelCatalog($channel,$agent);
+                    if(!$loaded['ready']||!hash_equals($loaded['token'],field('catalog_token')))throw new DomainException('Cataloghi cambiati o non corrispondenti al canale/regia: ricaricali prima di creare il modello.');
+                    if(!ytId($stream)||!in_array($stream,array_column($loaded['streams'],'id'),true)||!obsNameValid($profile)||!in_array($profile,$loaded['profiles'],true))throw new DomainException('Chiave o profilo OBS non presenti nei cataloghi.');
+                    if($playlist!==''&&(!ytId($playlist)||!in_array($playlist,array_column($loaded['playlists'],'id'),true)))throw new DomainException('Playlist non valida.');
                     $privacy=field('privacy');$kids=field('kids');
                     if(!in_array($privacy,['private','unlisted','public'],true)||!in_array($kids,['0','1'],true)||field('confirm_mapping')!=='1')throw new DomainException('Conferma visibilità, pubblico e mappatura profilo/chiave.');
                     [$mime,$image]=ytThumb($_FILES['thumbnail']??[]);
@@ -81,8 +81,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
 $channels=q('SELECT id,title,inventory,synced_at FROM sc_yt_channels ORDER BY title')->fetchAll();$byChannel=array_column($channels,null,'id');
 $agents=q('SELECT id,label FROM sc_agents WHERE revoked_at IS NULL ORDER BY label')->fetchAll();$byAgent=array_column($agents,null,'id');
 $channel=isset($byChannel[$channel])?$channel:($channels[0]['id']??'');$agent=isset($byAgent[$agent])?$agent:($agents[0]['id']??'');
-$inventory=isset($byChannel[$channel])?ytInventoryStored($byChannel[$channel]):['streams'=>[],'playlists'=>[]];
-$catalog=$agent!==''?catalogForAgent($agent):[];
+$draft=$_SERVER['REQUEST_METHOD']==='POST'&&field('action')==='template'&&$error!=='';
 $templates=q('SELECT t.id,t.label,t.default_title,t.privacy,t.profile_name,t.stream_id,t.archived,t.thumb_mime,c.title AS channel_title,a.label AS agent_label FROM sc_yt_templates t JOIN sc_yt_channels c ON c.id=t.channel_id JOIN sc_agents a ON a.id=t.agent_id ORDER BY t.archived,t.label')->fetchAll();
 $jobs=q("SELECT j.*,e.title,e.start_at,e.agent_id,e.series_id,e.canceled,t.privacy,t.label AS template_label FROM sc_yt_jobs j JOIN sc_schedule_events e ON e.id=j.event_id JOIN sc_yt_templates t ON t.id=j.template_id WHERE e.end_at>? OR j.status IN ('error','uncertain','working') ORDER BY (j.status IN ('error','uncertain','working')) DESC,e.start_at LIMIT 150",[time()-7*86400])->fetchAll();
 pageStart('YouTube',true);
@@ -99,22 +98,24 @@ pageStart('YouTube',true);
 </article><?php endforeach; ?></div></section>
 <?php if(canManageRegies($user)&&$channels&&$agents): ?>
 <section class="panel setup-next"><h2>Nuovo modello diretta</h2>
-<form method="get" class="schedule-filters yt-model-filters"><label>Canale<select name="channel"><?php foreach($channels as $c): ?><option value="<?= e($c['id']) ?>" <?= $c['id']===$channel?'selected':'' ?>><?= e($c['title']) ?></option><?php endforeach; ?></select></label>
-<label>Regia<select name="agent"><?php foreach($agents as $a): ?><option value="<?= e($a['id']) ?>" <?= $a['id']===$agent?'selected':'' ?>><?= e($a['label']) ?></option><?php endforeach; ?></select></label><button class="secondary">Carica cataloghi</button></form>
-<?php if(empty($inventory['streams'])||empty($catalog['profiles']['names'])): ?><p class="notice yt-model-notice">Sincronizza le chiavi riutilizzabili del canale e apri OBS per rilevare i profili della regia. Dopo la sincronizzazione, ricarica i cataloghi.</p><?php else: ?>
-<form method="post" enctype="multipart/form-data" class="schedule-form yt-template-form"><?= csrfField() ?><input type="hidden" name="action" value="template"><input type="hidden" name="channel" value="<?= e($channel) ?>"><input type="hidden" name="agent" value="<?= e($agent) ?>">
-<label>Nome modello<input name="label" maxlength="100" required placeholder="Messa feriale"></label><label>Titolo predefinito<input name="default_title" maxlength="100" required></label>
-<label>Chiave streaming (nome su YouTube)<select name="stream" required><option value="">Scegli</option><?php foreach($inventory['streams'] as $st): ?><option value="<?= e($st['id']) ?>"><?= e($st['title']) ?></option><?php endforeach; ?></select></label>
-<label>Profilo OBS<select name="profile" required><option value="">Scegli</option><?php foreach($catalog['profiles']['names'] as $v): ?><option><?= e($v) ?></option><?php endforeach; ?></select></label>
-<label class="schedule-wide">Descrizione<textarea name="description" rows="5" maxlength="5000"></textarea></label>
-<label>Visibilità<select name="privacy"><option value="private">Privata (test)</option><option value="unlisted">Non in elenco</option><option value="public">Pubblica</option></select></label>
-<label>Destinata ai bambini?<select name="kids" required><option value="">Seleziona</option><option value="0">No</option><option value="1">Sì</option></select></label>
-<label>Playlist<select name="playlist"><option value="">Nessuna</option><?php foreach($inventory['playlists'] as $p): ?><option value="<?= e($p['id']) ?>"><?= e($p['title']) ?></option><?php endforeach; ?></select></label>
+<form id="yt-template-form" method="post" enctype="multipart/form-data" class="schedule-form yt-template-form" data-catalog-url="youtube_catalogs.php"><?= csrfField() ?><input type="hidden" name="action" value="template"><input type="hidden" name="catalog_token" value="">
+<div class="schedule-wide schedule-filters yt-model-filters"><label>Canale<select name="channel"><?php foreach($channels as $c): ?><option value="<?= e($c['id']) ?>" <?= $c['id']===$channel?'selected':'' ?>><?= e($c['title']) ?></option><?php endforeach; ?></select></label>
+<label>Regia<select name="agent"><?php foreach($agents as $a): ?><option value="<?= e($a['id']) ?>" <?= $a['id']===$agent?'selected':'' ?>><?= e($a['label']) ?></option><?php endforeach; ?></select></label><button class="secondary" id="yt-catalog-reload" type="button">Ricarica cataloghi</button></div>
+<p class="hint schedule-wide yt-catalog-status" id="yt-catalog-status" role="status" aria-live="polite">Caricamento cataloghi…</p>
+<noscript class="schedule-wide"><p class="notice">Abilita JavaScript per caricare i cataloghi e creare il modello in sicurezza.</p></noscript>
+<?php if($draft): ?><p class="hint schedule-wide">Riseleziona chiave, profilo, playlist ed eventualmente miniatura prima di riprovare.</p><?php endif; ?>
+<label>Nome modello<input name="label" maxlength="100" required placeholder="Messa feriale" value="<?= e($draft?field('label'): '') ?>"></label><label>Titolo predefinito<input name="default_title" maxlength="100" required value="<?= e($draft?field('default_title'): '') ?>"></label>
+<label>Chiave streaming (nome su YouTube)<select name="stream" required disabled><option value="">Scegli</option></select></label>
+<label>Profilo OBS<select name="profile" required disabled><option value="">Scegli</option></select></label>
+<label class="schedule-wide">Descrizione<textarea name="description" rows="5" maxlength="5000"><?= e($draft?field('description'): '') ?></textarea></label>
+<label>Visibilità<select name="privacy"><option value="private">Privata (test)</option><option value="unlisted" <?= $draft&&field('privacy')==='unlisted'?'selected':'' ?>>Non in elenco</option><option value="public" <?= $draft&&field('privacy')==='public'?'selected':'' ?>>Pubblica</option></select></label>
+<label>Destinata ai bambini?<select name="kids" required><option value="">Seleziona</option><option value="0" <?= $draft&&field('kids')==='0'?'selected':'' ?>>No</option><option value="1" <?= $draft&&field('kids')==='1'?'selected':'' ?>>Sì</option></select></label>
+<label>Playlist<select name="playlist" disabled><option value="">Nessuna</option></select></label>
 <label>Miniatura (JPG / PNG, max 2 MiB)<input type="file" name="thumbnail" accept="image/jpeg,image/png"></label>
-<label class="schedule-check"><input type="checkbox" name="dvr" value="1" checked> DVR</label><label class="schedule-check"><input type="checkbox" name="replay" value="1"> Replay non in elenco al termine</label>
-<label class="schedule-wide schedule-check"><input type="checkbox" name="confirm_mapping" value="1" required> Confermo che il profilo OBS usa esattamente questa chiave, verificata in YouTube Studio.</label>
-<p class="hint schedule-wide">Auto start e auto stop sono obbligatori per l’automazione. Il modello è una configurazione immutabile: per cambiare miniatura, playlist o impostazioni crea un nuovo modello.</p><button>Crea modello</button></form>
-<?php endif; ?></section><?php endif; ?>
+<label class="schedule-check"><input type="checkbox" name="dvr" value="1" <?= !$draft||field('dvr')==='1'?'checked':'' ?>> DVR</label><label class="schedule-check"><input type="checkbox" name="replay" value="1" <?= $draft&&field('replay')==='1'?'checked':'' ?>> Replay non in elenco al termine</label>
+<label class="schedule-wide schedule-check"><input type="checkbox" name="confirm_mapping" value="1" required disabled> Confermo che il profilo OBS usa esattamente questa chiave, verificata in YouTube Studio.</label>
+<p class="hint schedule-wide">Auto start e auto stop sono obbligatori per l’automazione. Il modello è una configurazione immutabile: per cambiare miniatura, playlist o impostazioni crea un nuovo modello.</p><button id="yt-template-submit" type="submit" disabled>Crea modello</button></form>
+<script src="assets/youtube_catalogs.js?v=0.5.1" defer></script></section><?php endif; ?>
 <section class="panel setup-next"><h2>Modelli salvati</h2><?php if(!$templates): ?><p class="muted">Nessun modello.</p><?php endif; ?>
 <div class="yt-card-list"><?php foreach($templates as $t): ?><article class="schedule-event"><div class="section-head"><div><h3><?= e($t['label']) ?><?= $t['archived']?' (archiviato)':'' ?></h3><p><?= e($t['channel_title'].' · '.$t['agent_label'].' · '.$t['profile_name'].' · '.$t['privacy']) ?></p><p><?= e($t['default_title']) ?></p><?php if($t['thumb_mime']): ?><img class="yt-thumb" src="youtube_thumbnail.php?id=<?= e($t['id']) ?>" alt="Miniatura del modello" loading="lazy"><?php endif; ?></div>
 <?php if(!$t['archived']&&canManageRegies($user)): ?><form method="post"><?= csrfField() ?><input type="hidden" name="id" value="<?= e($t['id']) ?>"><button name="action" value="archive" class="secondary" data-confirm="Archiviare il modello per i nuovi eventi?">Archivia</button></form><?php endif; ?></div></article><?php endforeach; ?></div></section>

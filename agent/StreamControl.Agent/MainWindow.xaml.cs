@@ -152,7 +152,7 @@ public partial class MainWindow : Window
     private void MarkOnline(DateTimeOffset utc,int interval)
     {
         if (_closed) return;
-        int seconds = Math.Clamp(interval,10,300);
+        int seconds = Math.Clamp(interval,3,300);
         SyncedText.Text = "Ultimo heartbeat: " + DateTimeOffset.Now.ToString("dd/MM/yyyy HH:mm:ss");
         ServerTimeText.Text = "Ora server: " + utc.UtcDateTime.ToString("dd/MM/yyyy HH:mm:ss") + " UTC";
         IntervalText.Text = $"Intervallo: {seconds} s";

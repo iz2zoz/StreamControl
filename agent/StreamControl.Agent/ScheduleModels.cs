@@ -62,6 +62,25 @@ internal static class ScheduleRules
         e.StartAt-e.PrepareAt<=7200&&e.StartAt-e.StreamAt<=3600&&e.StopAt-e.EndAt<=7200&&e.CloseAt-e.StopAt<=7200;
     internal static bool LeaseValid(ScheduleState s,long now)
         =>s.LastSync>0&&now>=s.LastSync-5&&now<=s.LeaseUntil;
+    // Scene-only interventions are allowed in the stable live interval; never
+    // relinquish scheduler ownership or delay a due phase to perform a switch.
+    internal static bool SwitchAllowed(ScheduleState state,long now,bool clockOk,bool streaming)
+    {
+        if(!clockOk)return false;
+        var reserved=state.Plan.Where(state.Reserved).ToArray();
+        if(reserved.Length>0){
+            if(reserved.Length!=1||!streaming)return false;
+            var e=reserved[0];
+            if(e.Canceled||state.Result(e,"start") is not {Outcome:"ok",Proof:{StreamStartedMs:not null}}||
+               state.Result(e,"stop") is not null||now<e.StreamAt||e.StopAt-now<=20)return false;
+        }else if(!state.Enabled)return true;
+        foreach(var e in state.Plan){
+            if(e.Canceled)continue;
+            var next=Phases.FirstOrDefault(p=>state.Result(e,p) is null);
+            if(next is not null&&e.Due(next)<=now+20)return false;
+        }
+        return true;
+    }
     internal static PhaseDecision? Next(ScheduleState state,long now,bool clockOk)
     {
         if(!clockOk)return null;

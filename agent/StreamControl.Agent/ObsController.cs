@@ -12,7 +12,9 @@ internal sealed record ObsSnapshot(
 internal sealed record ObsCommand(
     [property:JsonPropertyName("id")] string Id,
     [property:JsonPropertyName("action")] string Action,
-    [property:JsonPropertyName("target")] string? Target=null);
+    [property:JsonPropertyName("target")] string? Target=null,
+    [property:JsonPropertyName("switch_context")] ObsSwitchContext? SwitchContext=null,
+    [property:JsonPropertyName("switch_expires_at")] long SwitchExpiresAt=0);
 internal sealed record ObsCommandResult(
     [property:JsonPropertyName("id")] string Id,
     [property:JsonPropertyName("outcome")] string Outcome,
@@ -20,7 +22,7 @@ internal sealed record ObsCommandResult(
 internal sealed record ObsOutcome(string Outcome,string Code);
 internal static partial class ObsController
 {
-    internal static bool KnownAction(string? action)=>action is "open" or "close" or "start_stream" or "stop_stream" or "set_profile" or "set_collection";
+    internal static bool KnownAction(string? action)=>(action is "open" or "close" or "start_stream" or "stop_stream" or "set_profile" or "set_collection")||ObsSwitching.IsAction(action);
     // A single obs64.exe, same configured binary and Windows session. Ambiguous or
     // elevated processes are not managed. Never launch another instance blindly.
     private static Process? Find(ObsSettings s)
@@ -75,6 +77,11 @@ internal static partial class ObsController
             details=details with {Collection=current,Collections=ObsCatalog.Names(collection,"sceneCollections",current)};
         }catch(ObsRequestException){}
         catch{return basic with {Details=details};}
+        if(s.RemoteSwitchEnabled){
+            try{details=details with {Switcher=await ObsSwitching.ReadAsync(ws,ct)};}
+            catch(ObsRequestException){}
+            catch{return basic with {Details=details};}
+        }
         try{
             var stats=await ws.RequestAsync("GetStats",ct);
             details=details with {
@@ -103,7 +110,7 @@ internal static partial class ObsController
     }
     internal static async Task<ObsOutcome> ExecuteAsync(ObsSettings s,string action,CancellationToken ct,string? target=null,ProcessStamp? expectedProcess=null)
     {
-        if(!KnownAction(action)||!s.IsConfigured||(ObsCatalog.IsSelection(action)?!ObsCatalog.ValidName(target):target is not null))return new("rejected","not_allowed");
+        if(!KnownAction(action)||ObsSwitching.IsAction(action)||!s.IsConfigured||(ObsCatalog.IsSelection(action)?!ObsCatalog.ValidName(target):target is not null))return new("rejected","not_allowed");
         bool submitted=false;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(40));
         var token=timeout.Token;

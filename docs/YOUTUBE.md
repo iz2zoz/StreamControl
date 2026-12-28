@@ -39,7 +39,11 @@ Documentazione ufficiale:
    riutilizzabili e lo stato/health, non il valore segreto della stream key.
 2. Crea un profilo OBS con la chiave _esatta_ già configurata da YouTube Studio.
    Apri OBS per sincronizzare il catalogo con il server.
-3. YouTube → Nuovo modello diretta: seleziona canale e regia e carica i cataloghi.
+3. YouTube → Nuovo modello diretta: seleziona canale e regia: chiavi, playlist e profili si caricano automaticamente.
+   Durante il caricamento le scelte dipendenti e il salvataggio sono bloccati.
+   Le selezioni e la conferma di mappatura vengono azzerate a ogni cambio;
+   gli altri campi del modulo, compresa la miniatura, restano intatti.
+   Ricarica cataloghi legge gli inventari locali senza richiedere nuove chiamate Google.
    Scegli la chiave per nome e il profilo corrispondente; conferma la mappatura.
    Imposta titolo predefinito, descrizione, visibilità (privata per la prova),
    dichiarazione destinato ai bambini, playlist, DVR e miniatura JPG/PNG
@@ -171,4 +175,4 @@ crea o rigenera stream key, non cambia le chiavi mentre live e non importa
 automaticamente le dirette esterne nel palinsesto: le elenca per consultazione.
 I comandi manuali testing/go live/complete, editing avanzato dei metadati
 delle dirette esistenti e gestione completa della libreria miniature saranno
-valutati dopo il collaudo. Non è ancora una regia remota con switching.
+valutati dopo il collaudo. La regia live 0.5.0 consente switching basilare delle scene OBS, separato dalle operazioni YouTube.

@@ -8,7 +8,8 @@ internal sealed record ObsMultiviewFrame(
     [property:JsonPropertyName("program_jpeg")] string? ProgramJpeg=null,
     [property:JsonPropertyName("preview_state")] string PreviewState="unavailable",
     [property:JsonPropertyName("preview_name")] string? PreviewName=null,
-    [property:JsonPropertyName("preview_jpeg")] string? PreviewJpeg=null);
+    [property:JsonPropertyName("preview_jpeg")] string? PreviewJpeg=null,
+    [property:JsonPropertyName("collection")] string? Collection=null);
 internal sealed record MultiviewReply([property:JsonPropertyName("active")] bool Active);
 internal static partial class ObsController
 {
@@ -22,6 +23,7 @@ internal static partial class ObsController
             using var process=Find(settings);
             if(process is null)return new("closed");
             using var ws=await ObsProtocol.ConnectAsync(settings.Port,settings.Password,token);
+            var collection=ObsCatalog.ReadName(await ws.RequestAsync("GetSceneCollectionList",token),"currentSceneCollectionName");
             var program=ObsCatalog.ReadName(await ws.RequestAsync("GetCurrentProgramScene",token),"currentProgramSceneName");
             var pgm=await ScreenshotAsync(ws,program,token);
             string status=pgm is null?"unavailable":"ok", previewState="unavailable";
@@ -36,7 +38,14 @@ internal static partial class ObsController
                 }
             }catch{/* Program can still be displayed independently. */}
             if(process.HasExited)return new("closed");
-            return new(status,program,pgm,previewState,preview,pvw);
+            // Avoid attributing an older, identically named scene to a newly loaded collection.
+            string? verifiedCollection=null;
+            try{
+                var after=ObsCatalog.ReadName(await ws.RequestAsync("GetSceneCollectionList",token),"currentSceneCollectionName");
+                if(collection!=after)return new("unavailable");
+                verifiedCollection=after;
+            }catch{/* Still useful in the legacy multiview; live switcher requires the collection match. */}
+            return new(status,program,pgm,previewState,preview,pvw,verifiedCollection);
         }catch{return new("unavailable");}
     }
     private static async Task<string?> ScreenshotAsync(ObsProtocol ws,string? name,CancellationToken ct)

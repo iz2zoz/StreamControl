@@ -1,14 +1,14 @@
 <?php
 declare(strict_types=1);
 
-const OBS_ACTIONS=['open'=>'Apri OBS','close'=>'Chiudi OBS','start_stream'=>'Avvia streaming','stop_stream'=>'Termina streaming','set_profile'=>'Cambia profilo','set_collection'=>'Cambia raccolta scene'];
+const OBS_ACTIONS=['open'=>'Apri OBS','close'=>'Chiudi OBS','start_stream'=>'Avvia streaming','stop_stream'=>'Termina streaming','set_profile'=>'Cambia profilo','set_collection'=>'Cambia raccolta scene','set_preview'=>'Scena in Preview','set_program'=>'Scena in Program','take'=>'TAKE · transizione','set_transition'=>'Cambia transizione'];
 const OBS_STATES=['unconfigured'=>'Non configurato','closed'=>'Chiuso','ready'=>'Pronto','streaming'=>'In streaming','reconnecting'=>'Riconnessione','unreachable'=>'Aperto / WebSocket non raggiungibile','blocked'=>'Controllo non disponibile','busy'=>'Operazione in corso'];
 const OBS_OUTCOMES=['success'=>'Completato','rejected'=>'Rifiutato','uncertain'=>'Esito da verificare','canceled'=>'Annullato'];
 const OBS_RESULTS=['verified'=>'Stato richiesto verificato','already'=>'Stato già raggiunto','not_allowed'=>'Condizioni di sicurezza non soddisfatte','connection'=>'OBS WebSocket non disponibile','timeout'=>'Tempo scaduto; verifica OBS','error'=>'Errore locale, verifica OBS','disabled'=>'Controllo remoto disattivato','changed'=>'Stato o autorizzazioni cambiati','canceled'=>'Annullato prima dell’invio'];
 function ensureObsSchema(): void {
     global $db;
-    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_obs_status','sc_obs_commands','sc_obs_details','sc_obs_command_targets','sc_obs_catalog','sc_multiview_watch','sc_multiview_frames')")->fetchColumn();
-    if($n===7)return;
+    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_obs_status','sc_obs_commands','sc_obs_details','sc_obs_command_targets','sc_obs_catalog','sc_multiview_watch','sc_multiview_frames','sc_obs_switch_context','sc_obs_switch_watch')")->fetchColumn();
+    if($n===9)return;
     foreach(explode(';',(string)file_get_contents(__DIR__.'/obs_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
 }
 function obsSnapshotValid($v): bool {
@@ -21,10 +21,54 @@ function obsSelection(string $action): bool {return in_array($action,['set_profi
 function obsNameValid($name): bool {
     return is_string($name)&&trim($name)!==''&&strlen($name)<=128&&preg_match('//u',$name)===1&&!preg_match('/[\x00-\x1f\x7f]/',$name);
 }
+function obsSwitchAction(string $action): bool {return in_array($action,['set_preview','set_program','take','set_transition'],true);}
+function obsSwitchContext($raw): ?array {
+    if(!is_array($raw)||!is_bool($raw['studio']??null))return null;
+    foreach(['collection','program','transition'] as $key)if(!obsNameValid($raw[$key]??null))return null;
+    $preview=$raw['preview']??null;
+    if($raw['studio']?!obsNameValid($preview):$preview!==null)return null;
+    return ['collection'=>$raw['collection'],'studio'=>$raw['studio'],'program'=>$raw['program'],'preview'=>$preview,'transition'=>$raw['transition']];
+}
+function obsSwitchNormalize($raw): ?array {
+    if(!is_array($raw)||!is_bool($raw['stable']??null)||!($context=obsSwitchContext($raw['context']??null)))return null;
+    $out=['context'=>$context,'stable'=>$raw['stable']];
+    foreach(['scenes'=>64,'transitions'=>32] as $key=>$limit){
+        $list=$raw[$key]??null;
+        if(!is_array($list)||!array_is_list($list)||count($list)<1||count($list)>$limit)return null;
+        foreach($list as $name)if(!obsNameValid($name))return null;
+        if(count(array_unique($list,SORT_STRING))!==count($list))return null;
+        $out[$key]=$list;
+    }
+    if(!in_array($context['program'],$out['scenes'],true)||
+        ($context['studio']&&!in_array($context['preview'],$out['scenes'],true))||
+        !in_array($context['transition'],$out['transitions'],true))return null;
+    return $out;
+}
+// A switch command expires more quickly than encoder lifecycle commands.
+function obsSwitchAllowed(array $snapshot,?array $details,string $action,?string $target,?array $context): bool {
+    if(!in_array($snapshot['state'],['ready','streaming'],true)||empty($snapshot['remote_enabled'])||
+       empty($details['switch_enabled'])||!obsNameValid($target)||$context===null)return false;
+    $sw=$details['switcher']??null;
+    if(!$sw||!$sw['stable']||$sw['context']!==$context)return false;
+    return match($action){
+        'set_preview'=>$context['studio']&&$target!==$context['preview']&&in_array($target,$sw['scenes'],true),
+        'set_program'=>!$context['studio']&&$target!==$context['program']&&in_array($target,$sw['scenes'],true),
+        'take'=>$context['studio']&&$target===$context['preview']&&$target!==$context['program']&&in_array($target,$sw['scenes'],true),
+        'set_transition'=>$target!==$context['transition']&&in_array($target,$sw['transitions'],true),
+        default=>false
+    };
+}
 // Allowlist the latest telemetry; never persist arbitrary keys or OBS settings.
 function obsDetailsNormalize($raw): ?array {
     if(!is_array($raw)||!is_bool($raw['selection_enabled']??null))return null;
     $d=['selection_enabled'=>$raw['selection_enabled']];
+    $enabled=$raw['switch_enabled']??false;
+    if(!is_bool($enabled))return null;
+    $switcher=$raw['switcher']??null;
+    $d['switch_enabled']=$enabled;
+    $d['switcher']=$switcher===null?null:obsSwitchNormalize($switcher);
+    if($switcher!==null&&$d['switcher']===null)return null;
+    if($d['switcher']===null)$d['switch_enabled']=false;
     foreach(['profile','collection','nic'] as $name){
         $v=$raw[$name]??null;
         if($v!==null&&!obsNameValid($v))return null;
@@ -81,8 +125,10 @@ function obsHealth(string $state,?array $details): array {
 function obsFresh(?array $s): bool {
     return $s!==null && !empty($s['updated_at']) && strtotime($s['updated_at'].' UTC')>=time()-35;
 }
-function obsAllowed(array $s,string $action,?array $details=null,?string $target=null): bool {
+function obsAllowed(array $s,string $action,?array $details=null,?string $target=null,?array $context=null): bool {
     if(empty($s['remote_enabled']))return false;
+    if(obsSwitchAction($action))return obsSwitchAllowed($s,$details,$action,$target,$context);
+    if($context!==null)return false;
     if(obsSelection($action))return $s['state']==='ready'&&(bool)$s['safe_to_close']&&!(bool)$s['recording']
         && !empty($details['selection_enabled'])&&obsNameValid($target)&&in_array($target,$details[$action==='set_profile'?'profiles':'collections']??[],true);
     if($target!==null)return false;
@@ -119,8 +165,10 @@ function obsHeartbeat(string $id,array $snapshot,?array $result,?array $details=
        [$id,$snapshot['state'],(int)$snapshot['recording'],(int)$snapshot['safe_to_close'],(int)$snapshot['remote_enabled']]);
     // Cross-check optional fields against the observed state; network is independent from OBS.
     if($details!==null){
-        if(!$snapshot['remote_enabled'])$details['selection_enabled']=false;
+        if(!$snapshot['remote_enabled']){$details['selection_enabled']=false;$details['switch_enabled']=false;}
+        if(!in_array($snapshot['state'],['ready','streaming'],true))$details['switch_enabled']=false;
         if(!in_array($snapshot['state'],['ready','streaming','reconnecting'],true)){
+            $details['switcher']=null;
             $details['profile']=$details['collection']=null;$details['profiles']=$details['collections']=[];
             foreach(['cpu_pct','memory_mb','fps','render_ms','render_skipped','encode_skipped'] as $k)$details[$k]=null;
         }
@@ -140,13 +188,18 @@ function obsHeartbeat(string $id,array $snapshot,?array $result,?array $details=
     if(!$c)return null;
     $targetRow=q('SELECT target_name FROM sc_obs_command_targets WHERE command_id=?',[$c['id']])->fetch();
     $target=$targetRow?$targetRow['target_name']:null;
+    $context=null;
+    if(obsSwitchAction($c['action'])){
+        $payload=q('SELECT payload FROM sc_obs_switch_context WHERE command_id=?',[$c['id']])->fetchColumn();
+        if(is_string($payload))$context=obsSwitchContext(json_decode($payload,true,8));
+    }
     $actor=q('SELECT role,enabled,reset_required,auth_version FROM sc_users WHERE id=?',[$c['actor_id']])->fetch();
     if(!$actor || !$actor['enabled'] || $actor['reset_required'] || !in_array($actor['role'],['admin','operator'],true)
-         || (string)$actor['auth_version']!==(string)$c['actor_version'] || !obsAllowed($snapshot,$c['action'],$details,$target)){
+         || (string)$actor['auth_version']!==(string)$c['actor_version'] || !obsAllowed($snapshot,$c['action'],$details,$target,$context)){
         q("UPDATE sc_obs_commands SET outcome='canceled',result_code='changed',finished_at=UTC_TIMESTAMP() WHERE id=?",[$c['id']]);
         audit('agent:'.$id,'obs.canceled',$c['id']);return null;
     }
     q("UPDATE sc_obs_commands SET dispatched_at=UTC_TIMESTAMP() WHERE id=?",[$c['id']]);
     audit('agent:'.$id,'obs.dispatched',$c['id']);
-    $command=['id'=>$c['id'],'action'=>$c['action']];if($target!==null)$command['target']=$target;return $command;
+    $command=['id'=>$c['id'],'action'=>$c['action']];if($target!==null)$command['target']=$target;if($context!==null){$command['switch_context']=$context;$command['switch_expires_at']=strtotime($c['expires_at'].' UTC');}return $command;
 }

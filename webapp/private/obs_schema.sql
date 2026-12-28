@@ -59,3 +59,15 @@ CREATE TABLE IF NOT EXISTS sc_multiview_frames (
  updated_at DATETIME NULL,
  FOREIGN KEY(agent_id) REFERENCES sc_agents(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_obs_switch_context (
+ command_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ payload TEXT NOT NULL,
+ FOREIGN KEY(command_id) REFERENCES sc_obs_commands(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_obs_switch_watch (
+ agent_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ viewed_until DATETIME NOT NULL,
+ FOREIGN KEY(agent_id) REFERENCES sc_agents(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -23,7 +23,8 @@
             label=element('a','',regie.label), badge=element('span','badge stale','In attesa'), screens=element('div','mv-screens'),
             pgm=screen('Program'), pvw=screen('Preview'), time=element('div','muted mv-time','—');
         label.href='obs.php?agent='+encodeURIComponent(regie.id);
-        head.append(label,badge);screens.append(pgm.box,pvw.box);card.append(head,screens,time);wall.append(card);
+        const live=element('a','button secondary mv-live-link','Regia live');live.href='switcher.php?agent='+encodeURIComponent(regie.id);
+        head.append(label,badge,live);screens.append(pgm.box,pvw.box);card.append(head,screens,time);wall.append(card);
         const result={card,label,badge,pgm,pvw,time};cards.set(regie.id,result);return result;
     }
     function updateScreen(s,name,jpeg,message) {

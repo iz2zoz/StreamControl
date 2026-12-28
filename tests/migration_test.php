@@ -29,7 +29,9 @@ ensureObsSchema();ensureObsSchema();
 if((int)q('SELECT COUNT(*) FROM sc_obs_status WHERE agent_id=?',[$aid])->fetchColumn()!==1
     ||(int)q('SELECT COUNT(*) FROM sc_obs_commands WHERE id=?',[$cid])->fetchColumn()!==1
     ||(int)q('SELECT COUNT(*) FROM sc_obs_details')->fetchColumn()!==0
-    ||(int)q('SELECT COUNT(*) FROM sc_obs_command_targets')->fetchColumn()!==0)
+    ||(int)q('SELECT COUNT(*) FROM sc_obs_command_targets')->fetchColumn()!==0
+    ||(int)q('SELECT COUNT(*) FROM sc_obs_switch_context')->fetchColumn()!==0
+    ||(int)q('SELECT COUNT(*) FROM sc_obs_switch_watch')->fetchColumn()!==0)
     throw new RuntimeException('Existing OBS state or history lost.');
 echo "PASS: additive 0.2.0 to 0.2.1 migration preserves status and commands\n";
 $snapshot=['state'=>'ready','recording'=>false,'safe_to_close'=>true,'remote_enabled'=>true];
@@ -43,6 +45,11 @@ echo "PASS: expired OBS command not delivered\n";
 require __DIR__.'/../webapp/private/multiview.php';
 foreach(['sc_obs_catalog','sc_multiview_watch','sc_multiview_frames'] as $table)
     if((int)q("SELECT COUNT(*) FROM $table")->fetchColumn()!==0)throw new RuntimeException('Unexpected new table data.');
+q("INSERT INTO sc_obs_switch_watch(agent_id,viewed_until) VALUES(?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 16 SECOND))",[$aid]);
+if(!multiviewWatching($aid)||multiviewWatching(randomToken(16))||multiviewWatching())
+    throw new RuntimeException('Live panel lease not scoped to selected regia.');
+q('DELETE FROM sc_obs_switch_watch WHERE agent_id=?',[$aid]);
+echo "PASS: selected regia image lease isolated from other agents\n";
 catalogHeartbeat($aid,$snapshot,['profiles'=>['HD'],'collections'=>['Messa']],[]);
 catalogHeartbeat($aid,['state'=>'closed'],null,[]);
 ensureObsSchema();

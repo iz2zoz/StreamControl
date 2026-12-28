@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../agent/StreamControl.Agent/ObsProtocol.cs" Link="ObsProtocol.cs" />
+    <Compile Include="../../agent/StreamControl.Agent/ObsSwitching.cs" Link="ObsSwitching.cs" />
     <Compile Include="../../agent/StreamControl.Agent/ObsTelemetry.cs" Link="ObsTelemetry.cs" />
     <Compile Include="../../agent/StreamControl.Agent/ObsCatalogCache.cs" Link="ObsCatalogCache.cs" />
   </ItemGroup>

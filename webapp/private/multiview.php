@@ -40,11 +40,12 @@ function catalogForAgent(string $id): array {
     }
     return $out;
 }
-function multiviewWatching(): bool {
-    return (bool)q('SELECT id FROM sc_multiview_watch WHERE id=1 AND viewed_until>UTC_TIMESTAMP()')->fetchColumn();
+function multiviewWatching(?string $agent=null): bool {
+    if(q('SELECT id FROM sc_multiview_watch WHERE id=1 AND viewed_until>UTC_TIMESTAMP()')->fetchColumn())return true;
+    return $agent!==null&&(bool)q('SELECT agent_id FROM sc_obs_switch_watch WHERE agent_id=? AND viewed_until>UTC_TIMESTAMP()',[$agent])->fetchColumn();
 }
 function multiviewHeartbeat(string $id,bool $enabled,string $state): bool {
-    $watching=$enabled&&multiviewWatching();
+    $watching=$enabled&&multiviewWatching($id);
     $clear=!$watching||in_array($state,['closed','unconfigured','unreachable'],true);
     q("INSERT INTO sc_multiview_frames(agent_id,enabled) VALUES(?,?)
        ON DUPLICATE KEY UPDATE enabled=VALUES(enabled),payload=IF(?,NULL,payload),updated_at=IF(?,NULL,updated_at)",
@@ -62,7 +63,9 @@ function multiviewJpeg($v): bool {
 function multiviewNormalize($raw): ?array {
     if(!is_array($raw)||!in_array($raw['state']??null,['ok','closed','unavailable'],true)||
        !in_array($raw['preview_state']??null,['ok','off','unavailable'],true))return null;
-    $out=['state'=>$raw['state'],'preview_state'=>$raw['preview_state']];
+    $collection=$raw['collection']??null;
+    if($collection!==null&&!obsNameValid($collection))return null;
+    $out=['state'=>$raw['state'],'preview_state'=>$raw['preview_state'],'collection'=>$collection];
     foreach(['program','preview'] as $kind){
         $name=$raw[$kind.'_name']??null;$jpeg=$raw[$kind.'_jpeg']??null;
         if($name!==null&&!obsNameValid($name))return null;

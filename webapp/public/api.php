@@ -55,7 +55,7 @@ if ($action === 'multiview') {
         $a=q('SELECT id FROM sc_agents WHERE id=? AND token_hash=? AND revoked_at IS NULL FOR UPDATE',[$id,tokenHash($token)])->fetchColumn();
         if(!$a){$db->rollBack();reply(401,['error'=>'unauthorized_or_revoked']);}
         $enabled=(bool)q('SELECT enabled FROM sc_multiview_frames WHERE agent_id=?',[$id])->fetchColumn();
-        $active=$enabled&&multiviewWatching();
+        $active=$enabled&&multiviewWatching($id);
         if($active)q('UPDATE sc_multiview_frames SET payload=?,updated_at=UTC_TIMESTAMP() WHERE agent_id=? AND enabled=1',
             [json_encode($frame,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$id]);
         else q('UPDATE sc_multiview_frames SET payload=NULL,updated_at=NULL WHERE agent_id=?',[$id]);
@@ -99,6 +99,9 @@ if ($action === 'heartbeat') {
         }
         $db->commit();
         $response=['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>$hasObs&&($snapshot['remote_enabled']||$details!==null||$multiviewEnabled)?10:30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')];
+        // Faster command polling only while the live panel/multiview is watched and
+        // a new agent has explicitly enabled live switching.
+        if($hasObs&&!empty($details['switch_enabled'])&&multiviewWatching($id))$response['heartbeat_seconds']=3;
         if($hasObs){$response['multiview_active']=$watching;$response['obs_protocol']=1;$response['obs_details_version']=1;$response['obs_command']=$command;if($result!==null)$response['obs_result_ack']=$result['id'];}
         reply(200,$response);
     } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }

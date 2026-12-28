@@ -1,10 +1,10 @@
-# StreamControl — 0.4.2 alpha (agent 0.4.0)
+# StreamControl — 0.5.1 alpha (agent 0.5.0)
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.4.2
+## Cosa c'è nella versione 0.5.1
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
@@ -31,21 +31,29 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 - Ricette di compilazione .NET 10 e installer Inno Setup; GitHub Actions per
   test, pacchetto webapp, build Windows portabile e installer.
 
+- Cataloghi modelli YouTube aggiornati automaticamente al cambio di canale o regia, con verifica lato server.
 - Evento YouTube singolo: link creato al prossimo passaggio cron o su richiesta immediata, indipendentemente dall’orizzonte delle ricorrenze. Copia URL direttamente dal palinsesto.
 - YouTube Data API v3: OAuth multicanale, chiavi riutilizzabili esistenti,
   playlist, modelli con miniatura, coda persistente, broadcast singoli e ricorrenti,
   auto start/stop, stato e replay non in elenco opzionale.
 - Palinsesto comune: eventi YouTube creati in anticipo e abilitati sul piano
   eseguibile solo dopo associazione verificata; gli eventi in attesa sono visibili
-  sull'agent 0.4.0. Worker cron CLI oppure HTTPS autenticato.
+  sull'agent 0.4.0 e successivi. Worker cron CLI oppure HTTPS autenticato.
+- Regia live: Program/Preview, scene, transizioni esistenti, TAKE e Program diretto.
+  Consenso locale separato, stato recente e contesto verificati; interventi scene
+  durante la live pianificata senza cambiare la proprietà dello scheduler.
 
-**Non ancora presente:** switching remoto, import automatico di dirette esterne,
+**Non ancora presente:** switching sorgenti/audio, T-bar e gestione avanzata delle transizioni, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 avvisi automatici, aggiornamento remoto agent, permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.4.2 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.5.1 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 ## Aggiornamento
+
+[Guida aggiornamento 0.5.1 (solo webapp, cataloghi YouTube)](docs/RELEASE_0.5.1.md).
+
+[Guida aggiornamento 0.5.0 (webapp e agent) e Regia live](docs/RELEASE_0.5.0.md).
 
 [Guida aggiornamento 0.4.2 (solo webapp)](docs/RELEASE_0.4.2.md).
 

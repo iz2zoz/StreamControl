@@ -56,12 +56,17 @@ internal sealed class ObsProtocol : IDisposable
     internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct,string? target=null)
     {
         // Only requests used by this agent; no arbitrary commands or request data.
-        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection" or "GetCurrentProgramScene" or "GetStudioModeEnabled" or "GetCurrentPreviewScene" or "GetSourceScreenshot"))
+        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection" or "GetCurrentProgramScene" or "GetStudioModeEnabled" or "GetCurrentPreviewScene" or "GetSourceScreenshot" or "GetSceneList" or "GetSceneTransitionList" or "GetCurrentSceneTransitionCursor" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition" or "TriggerStudioModeTransition"))
             throw new ArgumentException("Richiesta OBS non consentita.");
         string id=Guid.NewGuid().ToString("N");
-        if(type is "SetCurrentProfile" or "SetCurrentSceneCollection"){
+        if(type is "SetCurrentProfile" or "SetCurrentSceneCollection" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition"){
             if(!ObsCatalog.ValidName(target))throw new ArgumentException("Nome OBS non valido.");
-            object requestData=type=="SetCurrentProfile"?new {profileName=target}:(object)new {sceneCollectionName=target};
+            object requestData=type switch{
+                "SetCurrentProfile"=>new {profileName=target},
+                "SetCurrentSceneCollection"=>new {sceneCollectionName=target},
+                "SetCurrentSceneTransition"=>new {transitionName=target},
+                _=>new {sceneName=target}
+            };
             await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData}},ct);
         }else if(type=="GetSourceScreenshot"){
             if(!ObsCatalog.ValidName(target))throw new ArgumentException("Scena non valida.");

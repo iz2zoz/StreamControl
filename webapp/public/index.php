@@ -144,6 +144,7 @@ $health=obsHealth($obsRecent?$a['obs_state']:'unknown',$d);
 <?php if(!$a['revoked_at']&&isset($nextEvents[$a['id']])): $next=$nextEvents[$a['id']]; ?><small><a href="palinsesto.php?regia=<?= e($a['id']) ?>&amp;from=<?= e(scheduleDate((int)$next['start_at'],'Y-m-d')) ?>"><?= e($next['title']) ?> · <?= e(scheduleDate((int)$next['start_at'])) ?></a></small><?php endif; ?></td>
 <td><span class="badge <?= e($a['status']) ?>"><?= e($labels[$a['status']]) ?></span></td><td><a href="obs.php?agent=<?= e($a['id']) ?>"><?= $obsRecent?e(OBS_STATES[$a['obs_state']]??'Sconosciuto'):'Non verificato' ?></a>
 <?php if($d&&$d['profile']!==null): ?><small><?= e($d['profile']) ?></small><?php endif; ?>
+<?php if(!$a['revoked_at']): ?><small><a href="switcher.php?agent=<?= e($a['id']) ?>">Regia live</a></small><?php endif; ?>
 <?php if($obsRecent&&$a['obs_state']==='streaming'): ?><small><span class="badge <?= e($health[1]) ?>"><?= e($health[0]) ?></span> <?= e(obsRate($d,'stream_kbps')) ?></small><?php endif; ?></td>
 <td><small>↑ <?= e(obsRate($d,'up_kbps')) ?></small><small>↓ <?= e(obsRate($d,'down_kbps')) ?></small></td><td><?= e(localDate($a['last_seen'])) ?></td><td><?= e($a['agent_version']) ?></td>
 <td><?php if (!$a['revoked_at'] && canManageRegies($user)): ?><form method="post" class="inline"><?= csrfField() ?><input type="hidden" name="action" value="revoke"><input type="hidden" name="id" value="<?= e($a['id']) ?>"><button class="danger" type="submit">Revoca</button></form><?php else: ?>—<?php endif; ?></td></tr><?php endforeach; ?>

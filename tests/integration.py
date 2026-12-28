@@ -371,6 +371,64 @@ wall=json.loads(viewer.req("/multiview_data.php",200,form={"csrf":vc}))
 require(next(a for a in wall["regies"] if a["id"]==obs_info["agent_id"])["frame"] is None,"disabled consent clears frames")
 require(not json.loads(obs_agent.req("/api.php?action=multiview",200,body=upload,token=obs_info["token"]))["active"],"disabled agent cannot upload")
 
+# 0.5.0: remote switching during live, guarded by exact observed context.
+switch_url="/switcher.php?agent="+obs_info["agent_id"]
+sc,_=owner.csrf(switch_url)
+vc,_=viewer.csrf(switch_url)
+ctx={"collection":"Concerto","studio":True,"program":"Camera","preview":"RVM <test>","transition":"Fade"}
+sw={"context":ctx,"stable":True,"scenes":["Camera","RVM <test>","Tappo"],"transitions":["Cut","Fade"]}
+live={**details,"collection":"Concerto","switch_enabled":True,"switcher":sw}
+def switch_beat(context=ctx,enabled=True,result=None,stable=True):
+    payload={"agent_id":obs_info["agent_id"],"hostname":"OBS-TEST","agent_version":"0.5.0",
+             "obs":{"state":"streaming","recording":False,"safe_to_close":False,"remote_enabled":True},
+             "obs_details":{**live,"switch_enabled":enabled,"switcher":{**sw,"context":context,"stable":stable}}}
+    if result: payload["obs_result"]=result
+    return json.loads(obs_agent.req("/api.php?action=heartbeat",200,body=payload,token=obs_info["token"]))
+def switch_req(client,csrf,action,expected=200,**fields):
+    reply=client.req("/switcher_api.php",expected,form={"csrf":csrf,"agent":obs_info["agent_id"],"action":action,**fields})
+    return json.loads(reply) if expected!=403 else reply
+Client().req(switch_url,303)
+Client().req("/switcher_api.php",303,form={"csrf":"bad","agent":obs_info["agent_id"],"action":"status"})
+owner.req("/switcher_api.php",403,form={"csrf":"wrong","agent":obs_info["agent_id"],"action":"status"})
+switch_beat()
+require(switch_req(owner,sc,"status")["allowed"],"switcher owner controls on live OBS")
+require(not switch_req(viewer,vc,"status")["allowed"],"viewer may inspect, not switch")
+switch_req(viewer,vc,"take",403,target=ctx["preview"],context=json.dumps(ctx))
+switch_req(owner,sc,"take",409,target="Camera",context=json.dumps(ctx))
+switch_req(owner,sc,"set_program",409,target="Tappo",context=json.dumps(ctx))
+switch_req(owner,sc,"set_preview",409,target="Non esiste",context=json.dumps(ctx))
+switch_req(owner,sc,"take",409,target=ctx["preview"],context=json.dumps({**ctx,"collection":"Other"}))
+switch_beat(enabled=False)
+switch_req(owner,sc,"take",409,target=ctx["preview"],context=json.dumps(ctx))
+switch_beat()
+queued=switch_req(owner,sc,"take",target=ctx["preview"],context=json.dumps(ctx))
+switch_req(owner,sc,"set_preview",409,target="Tappo",context=json.dumps(ctx))
+require(obs_beat(other_agent,other_info)["obs_command"] is None,"switch command scoped to one agent")
+changed={**ctx,"preview":"Tappo"}
+require(switch_beat(changed)["obs_command"] is None,"ASS/local preview change cancels pending TAKE")
+require(switch_req(owner,sc,"status",watch=queued["id"])["last"]["outcome"]=="canceled","changed context reported to operator")
+switch_beat()
+queued=switch_req(owner,sc,"take",target=ctx["preview"],context=json.dumps(ctx))
+command=switch_beat()["obs_command"]
+require(command["id"]==queued["id"] and command["action"]=="take" and command["target"]==ctx["preview"] and
+        command["switch_context"]==ctx and time.time()-2<command["switch_expires_at"]<=time.time()+16,"TAKE typed with context and short deadline")
+require(switch_beat()["obs_command"] is None,"TAKE never delivered twice")
+after={**ctx,"program":ctx["preview"],"preview":ctx["program"]}
+switch_beat(after,result={"id":command["id"],"outcome":"success","result_code":"verified"})
+status=switch_req(owner,sc,"status",watch=command["id"])
+require(status["last"]["outcome"]=="success" and status["switcher"]["context"]["program"]==ctx["preview"],"verified Program visible")
+queued=switch_req(owner,sc,"set_transition",target="Cut",context=json.dumps(after))
+switch_req(owner,sc,"cancel_command",command_id=queued["id"])
+require(switch_beat(after)["obs_command"] is None,"cancel queued switch")
+off={**ctx,"studio":False,"preview":None}
+switch_beat(off,stable=False)
+switch_req(owner,sc,"set_program",409,target="Tappo",context=json.dumps(off))
+switch_beat(off)
+queued=switch_req(owner,sc,"set_program",target="Tappo",context=json.dumps(off))
+require(obs_beat(obs_agent,obs_info,state="streaming",safe=False)["obs_command"] is None,"older heartbeat cannot execute switch")
+require(switch_req(owner,sc,"status",watch=queued["id"])["last"]["outcome"]=="canceled","legacy agent cancels queued switch")
+print("PASS: live switcher permissions, exact context, expiry, dispatch once, cancel and verified result")
+
 # 0.3.0: persisted schedule, recurrence, conflict, scope, revision and outbox.
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -435,8 +493,8 @@ print("PASS: YouTube authorization boundaries")
 
 # Full gate test with a fixture representing a connected Google channel, no external calls.
 import subprocess
-def yt_fixture(action, identifier):
-    return subprocess.check_output(["php","tests/youtube_fixture.php",action,identifier],
+def yt_fixture(action, identifier, *args):
+    return subprocess.check_output(["php","tests/youtube_fixture.php",action,identifier,*args],
         env={**os.environ,"SC_TEST_MODE":"1"},text=True).strip()
 template_id=yt_fixture("template",obs_info["agent_id"])
 require("Canale test" in owner.req(setup_url,200) and "Canale test" in owner.req("/youtube.php",200),"existing channel visible in setup and operational page")
@@ -465,3 +523,42 @@ far_html=owner.req(far_url,200)
 require("YT one shot far" in far_html and "Crea / aggiorna link ora" in far_html,"far-future one-shot visible and individually publishable")
 require("Crea / aggiorna link ora" not in viewer.req(far_url,200),"viewer cannot invoke one-shot creation")
 print("PASS: far-future one-shot UI")
+
+
+# Catalog selectors are paired, even if a stale form is submitted directly.
+yt_fixture("catalogs",obs_info["agent_id"],"one")
+yt_fixture("catalogs",other_info["agent_id"],"two")
+csrf,html=owner.csrf("/youtube.php")
+require('name="stream" required disabled' in html and 'name="profile" required disabled' in html and
+        'name="playlist" disabled' in html and 'youtube_catalogs.js' in html,"model form starts blocked")
+pair_one={"channel":"UC_catalog_one","agent":obs_info["agent_id"]}
+pair_two={"channel":"UC_catalog_two","agent":other_info["agent_id"]}
+endpoint="/youtube_catalogs.php"
+Client().req(endpoint,401,form=pair_one)
+owner.req(endpoint,405)
+owner.req(endpoint,403,form={**pair_one,"csrf":"bad"})
+viewer_csrf,_=viewer.csrf()
+viewer.req(endpoint,403,form={**pair_one,"csrf":viewer_csrf})
+def catalogs(pair):
+    return json.loads(owner.req(endpoint,200,form={**pair,"csrf":csrf}))
+one=catalogs(pair_one)
+two=catalogs(pair_two)
+mixed=catalogs({**pair_one,"agent":pair_two["agent"]})
+require(one["streams"]==[{"id":"key_one","title":"Key one"}] and one["profiles"]==["Profile one"] and
+        two["streams"]==[{"id":"key_two","title":"Key two"}] and two["profiles"]==["Profile two"] and
+        mixed["playlists"]==[{"id":"playlist_one","title":"Playlist one"}] and mixed["profiles"]==["Profile two"] and
+        len({one["token"],two["token"],mixed["token"]})==3 and "refresh_secret" not in json.dumps(one),
+        "catalog requests isolated by channel and regia")
+values={**pair_two,"csrf":csrf,"action":"template","label":"Catalog regression fixture","default_title":"Live test",
+        "stream":"key_two","profile":"Profile two","playlist":"playlist_two","privacy":"private","kids":"0","confirm_mapping":"1"}
+html=owner.req("/youtube.php",200,form={**values,"catalog_token":one["token"]})
+require("Cataloghi cambiati" in html and "Modello creato." not in html,"stale catalog token rejected even with otherwise valid pair")
+html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"],"stream":"key_one"})
+require("Chiave o profilo OBS non presenti" in html,"cross-channel key rejected")
+html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"],"profile":"Profile one"})
+require("Chiave o profilo OBS non presenti" in html,"cross-regia OBS profile rejected")
+html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"],"playlist":"playlist_one"})
+require("Playlist non valida" in html,"cross-channel playlist rejected")
+html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"]})
+require("Modello creato." in html,"current catalog token and matching options permit creation")
+print("PASS: YouTube model catalog authorization and stale selection regression")

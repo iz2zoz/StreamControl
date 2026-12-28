@@ -30,6 +30,8 @@ internal static class ObsCatalog
 }
 internal sealed record ObsDetails
 {
+    [JsonPropertyName("switch_enabled")] public bool SwitchEnabled {get;init;}
+    [JsonPropertyName("switcher")] public ObsSwitchState? Switcher {get;init;}
     [JsonPropertyName("selection_enabled")] public bool SelectionEnabled {get;init;}
     [JsonPropertyName("profile")] public string? Profile {get;init;}
     [JsonPropertyName("profiles")] public string[] Profiles {get;init;}=[];

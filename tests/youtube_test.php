@@ -3,6 +3,8 @@ declare(strict_types=1);
 require __DIR__.'/../webapp/private/security.php';
 require __DIR__.'/../webapp/private/schedule.php';
 require __DIR__.'/../webapp/private/youtube.php';
+require __DIR__.'/../webapp/private/obs.php';
+require __DIR__.'/../webapp/private/youtube_template_catalog.php';
 function ytCheck(bool $ok,string $label): void {if(!$ok)throw new RuntimeException($label);echo "PASS: $label\n";}
 $key=random_bytes(32);$cfg=['base_url'=>'https://example.invalid/SC/public'];
 $secret=ytSeal('fixture');ytCheck(ytUnseal($secret)==='fixture'&&$secret!=='fixture','OAuth credential encrypted');
@@ -14,3 +16,11 @@ $body=ytBroadcastBody(['title'=>'Messa','start_at'=>1800000000,'end_at'=>1800003
 ytCheck($body['status']['privacyStatus']==='private'&&$body['status']['selfDeclaredMadeForKids']===false&&$body['contentDetails']['enableAutoStart']&&$body['contentDetails']['enableAutoStop']&&strtotime($body['snippet']['scheduledStartTime'])===1800000000,'private broadcast, explicit audience and UTC schedule');
 try{ytText(str_repeat('a',101),100,'Titolo');throw new RuntimeException('long title accepted');}catch(DomainException){}
 ytCheck(ytId('UC_test-123',64)&&!ytId('x/../../a',64),'resource ID validation');
+
+$inv=['streams'=>[['id'=>'key_test','title'=>'Key','streamName'=>'secret-stream-key']], 'playlists'=>[['id'=>'pl_test','title'=>'Playlist']]];
+$profiles=['profiles'=>['names'=>['My profile'],'observed_at'=>'2026-01-01']];
+$catalog=ytModelCatalogData('UC_one',str_repeat('a',32),$inv,$profiles);
+ytCheck($catalog['ready']&&$catalog['streams']===[['id'=>'key_test','title'=>'Key']]&&$catalog['profiles']===['My profile'],'catalog projection contains only safe identifiers and labels');
+$token=ytModelCatalogToken($catalog);
+ytCheck($token===ytModelCatalogToken($catalog)&&$token!==ytModelCatalogToken(array_replace($catalog,['channel'=>'UC_two']))&&$token!==ytModelCatalogToken(array_replace($catalog,['agent'=>str_repeat('b',32)]))&&$token!==ytModelCatalogToken(array_replace($catalog,['profiles'=>['Changed']])),'catalog token bound to both selectors and actual catalog');
+ytCheck(!ytModelCatalogData('UC_one',str_repeat('a',32),$inv,[])['ready'],'missing profiles block model creation');
