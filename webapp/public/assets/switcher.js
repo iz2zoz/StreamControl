@@ -5,12 +5,18 @@
     const el=id=>document.getElementById(id),
         scenes=el('sw-scene-buttons'), transition=el('sw-transition-select'),
         apply=el('sw-transition-apply'), take=el('sw-take'), cancel=el('sw-cancel'),
-        requestText=el('sw-request');
+        requestText=el('sw-request'), sources=el('sw-source-list');
+    const outputButtons={
+        start_stream:el('sw-start-stream'),stop_stream:el('sw-stop-stream'),
+        start_record:el('sw-start-record'),stop_record:el('sw-stop-record')
+    };
     const operator=root.dataset.operator==='1';
-    let data=null, sending=false, reading=false, stopped=false, watch='', signature='', lastSuccess=0, generation=0;
+    let data=null, sending=false, reading=false, stopped=false, watch='', signature='', sourceSignature='', lastSuccess=0, generation=0;
     function badge(id, text, tone){const node=el(id);node.className='badge '+tone;node.textContent=text;}
     function disable(){
         scenes.querySelectorAll('button').forEach(b=>b.disabled=true);
+        sources.querySelectorAll('button').forEach(b=>b.disabled=true);
+        Object.values(outputButtons).forEach(b=>b.disabled=true);
         transition.disabled=apply.disabled=take.disabled=cancel.disabled=true;
     }
     function image(kind, name, jpeg, placeholder){
@@ -25,7 +31,7 @@
         }
     }
     function clear(message){
-        data=null;signature='';lastSuccess=0;disable();scenes.replaceChildren();
+        data=null;signature='';sourceSignature='';lastSuccess=0;disable();scenes.replaceChildren();sources.replaceChildren();
         transition.replaceChildren(new Option('Non disponibile',''));
         image('program',null,null,message);image('preview',null,null,message);
         badge('sw-obs-status',message,'stale');badge('sw-control-status','Non disponibile','stale');
@@ -33,14 +39,23 @@
         el('sw-collection').textContent='Raccolta scene: —';el('sw-updated').textContent='—';
         el('sw-frames').textContent='Miniature non disponibili';
         el('sw-reason').textContent=message;
+        badge('sw-stream-state','—','stale');badge('sw-record-state','—','stale');
+        badge('sw-source-status','Non disponibile','stale');
+        el('sw-output-reason').textContent=message;el('sw-source-reason').textContent=message;
         cancel.hidden=true;
     }
-    function available(){return operator&&!sending&&!stopped&&!!data?.allowed&&!document.hidden&&Date.now()-lastSuccess<8000;}
+    function recent(){return operator&&!sending&&!stopped&&!!data&&!document.hidden&&Date.now()-lastSuccess<8000;}
+    function available(){return recent()&&!!data?.allowed;}
+    function outputAvailable(action){return recent()&&data?.outputs?.[action]===true;}
+    function sourceAvailable(item){return available()&&data?.source_allowed===true&&
+        data?.switcher?.items?.some(value=>JSON.stringify(value)===JSON.stringify(item));}
     function controls(){
         const sw=data?.switcher, c=sw?.context, yes=available()&&!!c;
         scenes.querySelectorAll('button').forEach(b=>{
             b.disabled=!yes||b.dataset.scene===(c?.studio?c?.preview:c?.program);
         });
+        Object.entries(outputButtons).forEach(([action,button])=>button.disabled=!outputAvailable(action));
+        sources.querySelectorAll('button').forEach(b=>b.disabled=!yes||data?.source_allowed!==true);
         transition.disabled=!yes;
         apply.disabled=!yes||!transition.value||transition.value===c?.transition;
         take.disabled=!yes||!c?.studio||!c.preview||c.preview===c.program;
@@ -67,7 +82,37 @@
         el('sw-mode-hint').textContent=c?.studio?'Scegli una scena per la Preview; TAKE manda in Program la Preview confermata.':
             c?'Studio Mode disattivata: la selezione manda la scena in Program con la transizione corrente.':'Attendi uno stato recente delle scene.';
         // Keep focused controls intact across polls unless the catalog or observed state changes.
-        const next=JSON.stringify(sw||null);
+        const recording=d.recording;
+        badge('sw-stream-state',d.state==='streaming'?'IN ONDA':d.state==='reconnecting'?'Riconnessione':d.state==='ready'||d.state==='closed'?'Fermo':'—',d.state==='streaming'?'online':'stale');
+        badge('sw-record-state',recording===true?'REC':recording===false?'Ferma':'—',recording===true?'offline':'stale');
+        el('sw-output-reason').textContent=Object.values(d.outputs||{}).some(Boolean)
+            ?'Comandi manuali disponibili; le dirette riservate al palinsesto restano protette.':
+             d.pending?'Comando in attesa di esito.':'Output non controllabili: verifica consenso locale, versione agent, stato OBS e palinsesto.';
+        const items=sw?.items;
+        badge('sw-source-status',d.source_allowed?'Disponibile':'Non disponibile',d.source_allowed?'online':'stale');
+        el('sw-source-reason').textContent=!Array.isArray(items)?'Abilita il consenso sorgenti nell’agent aggiornato.':
+            !items.length?'Nessun elemento nelle scene correnti.':d.source_allowed?'Usa i pulsanti per mostrare o nascondere le sorgenti.':'Consultazione: verifica il consenso o lo stato della regia.';
+        const itemSignature=JSON.stringify([c,items]);
+        if(itemSignature!==sourceSignature){
+            sourceSignature=itemSignature;sources.replaceChildren();
+            if(c&&Array.isArray(items)){
+                for(const scene of [...new Set([c.program,c.studio?c.preview:null].filter(Boolean))]){
+                    const heading=document.createElement('h3');
+                    heading.className='switch-source-heading';heading.textContent=(scene===c.program&&scene===c.preview?'Program / Preview':scene===c.program?'Program':'Preview')+' · '+scene;
+                    sources.append(heading);
+                    for(const item of items.filter(x=>x.scene===scene)){
+                        const b=document.createElement('button');b.type='button';
+                        b.className='switch-source '+(item.enabled?'is-visible':'is-hidden');
+                        const text=document.createElement('span');text.textContent=item.name;
+                        const tag=document.createElement('small');tag.textContent=item.enabled?'Visibile · Nascondi':'Nascosta · Mostra';
+                        b.append(text,tag);
+                        b.addEventListener('click',()=>send(item.enabled?'hide_source':'show_source',item.name,c,item));
+                        sources.append(b);
+                    }
+                }
+            }
+        }
+        const next=JSON.stringify(sw?{context:c,scenes:sw.scenes,transitions:sw.transitions,stable:sw.stable}:null);
         if(next!==signature){
             signature=next;scenes.replaceChildren();
             for(const name of sw?.scenes||[]){
@@ -116,21 +161,33 @@
         }catch(e){if(!stopped&&epoch===generation)clear('Connessione non disponibile');}
         finally{reading=false;if(epoch!==generation&&!sending&&!document.hidden)refresh();}
     }
-    async function send(action,target,context){
-        if(!available()||JSON.stringify(context)!==JSON.stringify(data?.switcher?.context))return;
-        if(action==='set_program'||action==='take'){
+    async function send(action,target,context,item=null){
+        const output=Object.prototype.hasOwnProperty.call(outputButtons,action);
+        function permitted(){
+            return output?outputAvailable(action):available()&&
+                JSON.stringify(context)===JSON.stringify(data?.switcher?.context)&&(!item||sourceAvailable(item));
+        }
+        if(!permitted())return;
+        if(output){
+            const label=outputButtons[action].textContent;
+            if(!window.confirm(label+' sulla regia '+root.dataset.label+'?'))return;
+        }else if(item){
+            if(!window.confirm((action==='show_source'?'Mostrare':'Nascondere')+' "'+item.name+'" nella scena "'+item.scene+'"? La visibilità può cambiare il segnale in onda.'))return;
+        }else if(action==='set_program'||action==='take'){
             if(!window.confirm('Mandare in PROGRAM "'+target+'" sulla regia '+root.dataset.label+'?'))return;
         }else if(action==='set_transition'){
             if(!window.confirm('Impostare in OBS la transizione "'+target+'"? Rimarrà selezionata anche per gli altri comandi OBS.'))return;
         }
-        if(!available())return;
+        if(!permitted())return;
         sending=true;generation++;disable();requestText.textContent='Richiesta in corso…';
         try{
-            const result=await call(action,{target,context:JSON.stringify(context)});
+            const extra=output?{}:{target,context:JSON.stringify(context),...(item?{source_item:JSON.stringify(item)}:{})};
+            const result=await call(action,extra);
             watch=result.id;requestText.textContent=result.message;
         }catch(e){requestText.textContent=e.definitive?e.message:'Esito della richiesta non confermato. Controlla Program e lo storico; nessun reinvio automatico.';}
         finally{sending=false;data=null;disable();refresh();}
     }
+    Object.entries(outputButtons).forEach(([action,button])=>button.addEventListener('click',()=>send(action)));
     transition.addEventListener('change',controls);
     apply.addEventListener('click',()=>{if(data?.switcher)send('set_transition',transition.value,data.switcher.context);});
     take.addEventListener('click',()=>{if(data?.switcher?.context.preview)send('take',data.switcher.context.preview,data.switcher.context);});

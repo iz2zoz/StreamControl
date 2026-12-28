@@ -154,3 +154,19 @@ form.switch-select-regie:not(.inline):not(.logout)>button:not(.ghost){width:auto
     .obs-telemetry-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); }
     .yt-share label { min-width:min(100%,220px); }
 }
+
+/* Regia live: comandi output distinti e sorgenti identificate per scena. */
+.switch-output-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.switch-output-grid>div{background:#121e2c;border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.switch-output-grid h3{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.switch-output-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.switch-output-actions button{white-space:normal;min-height:44px}
+.switch-source-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px;margin-top:16px}
+.switch-source-heading{grid-column:1/-1;margin:8px 0 0;overflow-wrap:anywhere}
+.switch-source{min-height:64px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;white-space:normal;overflow-wrap:anywhere;background:#121e2c;color:var(--text);border-color:#3a4b60;gap:4px}
+.switch-source.is-visible{border-color:var(--accent);background:#193e37}
+.switch-source.is-visible small{color:#a7fce9}
+.switch-source.is-hidden small{color:var(--muted)}
+.switch-source span{max-width:100%;overflow-wrap:anywhere}
+@media(max-width:700px){.switch-output-grid{grid-template-columns:1fr}}
+@media(max-width:400px){.switch-output-actions{grid-template-columns:1fr}}

@@ -79,7 +79,7 @@ pageStart('Controllo OBS',true);
 <?php elseif($pending): ?><p>Comando <strong><?= e(OBS_ACTIONS[$pending['action']]) ?></strong> · <?= e(obsCommandLabel($pending)) ?>.</p>
 <?php if($pending['dispatched_at']===null): ?><form method="post"><?= csrfField() ?><input type="hidden" name="command_id" value="<?= e($pending['id']) ?>"><button class="ghost" name="action" value="cancel_command">Annulla comando</button></form><?php endif; ?>
 <?php else: ?><div class="obs-actions">
-<?php foreach(OBS_ACTIONS as $code=>$label): if(obsSelection($code)||obsSwitchAction($code))continue; ?><form method="post"><?= csrfField() ?><button name="action" value="<?= e($code) ?>" <?= obsAllowed($s,$code)?'':'disabled' ?> <?= in_array($code,['close','start_stream','stop_stream'],true)?'data-confirm="'.e($label.' sulla regia '.$agent['label'].'?').'"':'' ?>><?= e($label) ?></button></form><?php endforeach; ?>
+<?php foreach(OBS_ACTIONS as $code=>$label): if(obsSelection($code)||obsSwitchAction($code))continue; ?><form method="post"><?= csrfField() ?><button name="action" value="<?= e($code) ?>" <?= obsAllowed($s,$code,$details)?'':'disabled' ?> <?= in_array($code,['close','start_stream','stop_stream','start_record','stop_record'],true)?'data-confirm="'.e($label.' sulla regia '.$agent['label'].'?').'"':'' ?>><?= e($label) ?></button></form><?php endforeach; ?>
 </div>
 <h3 class="setup-next">Configurazione OBS</h3>
 <?php if($details===null): ?><p class="hint">Catalogo non disponibile: apri OBS per aggiornare il catalogo live.</p>

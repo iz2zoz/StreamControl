@@ -47,3 +47,13 @@ check(obsAllowed($stream,'set_program',$offDetails,'RVM',$off)&&!obsAllowed($str
 check(obsDetailsNormalize(array_replace($live,['switcher'=>array_replace($sw,['scenes'=>['Camera']])]))===null,'inconsistent live scene catalog rejected');
 check(obsDetailsNormalize(array_replace($live,['switcher'=>array_replace($sw,['transitions'=>['Fade','Fade']])]))===null,'ambiguous transition catalog rejected');
 check(!obsAllowed($stream,'set_preview',$d,'Camera',$ctx),'older agent cannot authorize switching');
+$items=[['scene'=>'Camera','id'=>7,'name'=>'Logo','enabled'=>true],['scene'=>'RVM','id'=>7,'name'=>'Logo','enabled'=>false]];
+$extended=obsDetailsNormalize(array_replace($d,['output_control'=>true,'record_enabled'=>true,'switch_enabled'=>true,'source_enabled'=>true,'switcher'=>array_replace($sw,['items'=>$items])]));
+check($extended!==null&&obsAllowed($s,'start_record',$extended)&&!obsAllowed($s,'stop_record',$extended),'record capability plus actual output state');
+check(obsAllowed(array_replace($stream,['recording'=>true]),'stop_record',$extended),'stop recording on known output');
+check(!obsAllowed($s,'start_record',$d)&&!obsAllowed($s,'start_record',array_replace($extended,['record_enabled'=>false])),'no recording without separate local consent');
+check(!obsAllowed($s,'start_stream',array_replace($extended,['output_control'=>false]))&&!obsAllowed($stream,'stop_record',array_replace($extended,['output_control'=>false])),'reserved outputs remain blocked');
+check(obsAllowed($stream,'hide_source',$extended,'Logo',$ctx,$items[0])&&obsAllowed($stream,'show_source',$extended,'Logo',$ctx,$items[1]),'same source name and item ID in different scenes distinguished');
+check(!obsAllowed($stream,'show_source',$extended,'Logo',$ctx,$items[0])&&!obsAllowed($stream,'hide_source',$extended,'Logo',$ctx,array_replace($items[0],['id'=>8])),'stale source state or ID rejected');
+check(!obsAllowed($stream,'hide_source',array_replace($extended,['source_enabled'=>false]),'Logo',$ctx,$items[0]),'source permission explicit');
+check(obsDetailsNormalize(array_replace($d,['switcher'=>array_replace($sw,['items'=>[$items[0],$items[0]]])]))===null,'duplicate source identity rejected');

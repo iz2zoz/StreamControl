@@ -12,7 +12,7 @@ if(!is_string($id)||($id!==''&&!in_array($id,array_column($agents,'id'),true))){
 $selected=null;foreach($agents as $a)if($a['id']===$id)$selected=$a;
 pageStart('Regia live',true);
 ?>
-<div class="heading"><div><h1>Regia live</h1><p>Controllo scene OBS</p></div><div class="page-actions"><?php if($selected): ?><a class="button secondary" href="obs.php?agent=<?= e($id) ?>">Stato OBS</a><?php endif; ?><a class="button secondary" href="multiview.php">Multiview</a></div></div>
+<div class="heading"><div><h1>Regia live</h1><p>Controllo encoder, scene e sorgenti OBS</p></div><div class="page-actions"><?php if($selected): ?><a class="button secondary" href="obs.php?agent=<?= e($id) ?>">Stato OBS</a><?php endif; ?><a class="button secondary" href="multiview.php">Multiview</a></div></div>
 <?php if(!$selected): ?><section class="panel"><h2>Nessuna regia associata</h2><p>Associa una postazione per utilizzare la regia live.</p><?php if(canManageRegies($user)): ?><a class="button" href="system_setup.php?tab=regie">Associa regia</a><?php endif; ?></section><?php else: ?>
 <section class="panel switch-toolbar"><form method="get" class="switch-select-regie"><label>Regia<select name="agent"><?php foreach($agents as $a): ?><option value="<?= e($a['id']) ?>" <?= $a['id']===$id?'selected':'' ?>><?= e($a['label'].' · '.$a['hostname']) ?></option><?php endforeach; ?></select></label><button class="secondary">Apri regia</button></form>
 <div><span id="sw-obs-status" class="badge stale">In attesa</span><p id="sw-updated" class="muted switch-meta">—</p></div></section>
@@ -26,6 +26,16 @@ pageStart('Regia live',true);
 </div>
 <p class="muted switch-meta" id="sw-frames">Miniature non disponibili</p>
 </section>
+<section class="panel setup-next">
+ <div class="section-head switch-head"><h2>Streaming e registrazione</h2></div>
+ <div class="switch-output-grid">
+  <div><h3>Streaming <span id="sw-stream-state" class="badge stale">—</span></h3>
+   <div class="switch-output-actions"><button type="button" id="sw-start-stream" disabled>Avvia streaming</button><button type="button" id="sw-stop-stream" class="danger" disabled>Termina streaming</button></div></div>
+  <div><h3>Registrazione <span id="sw-record-state" class="badge stale">—</span></h3>
+   <div class="switch-output-actions"><button type="button" id="sw-start-record" disabled>Avvia registrazione</button><button type="button" id="sw-stop-record" class="danger" disabled>Termina registrazione</button></div></div>
+ </div>
+ <p class="hint" id="sw-output-reason">Attendi lo stato dell’encoder.</p>
+</section>
 <section class="panel setup-next switch-control">
  <div class="section-head switch-head"><h2>Scene e transizioni</h2><span id="sw-control-status" class="badge stale">In attesa</span></div>
  <p id="sw-reason" role="status">Attendi il catalogo della regia.</p>
@@ -36,7 +46,13 @@ pageStart('Regia live',true);
   <button type="button" id="sw-take" class="switch-take" disabled>TAKE · Transizione</button>
  </div>
  <p class="hint" id="sw-mode-hint">Con Studio Mode attiva, seleziona la Preview e poi premi TAKE. Senza Studio Mode, la scelta della scena la manda direttamente in Program.</p>
- <p class="hint">La transizione selezionata resta attiva in OBS. Advanced Scene Switcher continua a funzionare e può sovrascrivere una scelta manuale. Nessun comando altera la programmazione o avvia/termina lo streaming.</p>
+ <p class="hint">La transizione selezionata resta attiva in OBS. Advanced Scene Switcher continua a funzionare e può sovrascrivere una scelta manuale. I comandi di scena non alterano la programmazione né gli output.</p>
+</section>
+<section class="panel setup-next">
+ <div class="section-head switch-head"><h2>Sorgenti nelle scene correnti</h2><span id="sw-source-status" class="badge stale">In attesa</span></div>
+ <p class="hint" id="sw-source-reason">Attendi l’elenco delle sorgenti.</p>
+ <div id="sw-source-list" class="switch-source-grid" aria-label="Sorgenti Program e Preview"></div>
+ <p class="hint">Mostra/nascondi modifica la visibilità dell’elemento nella scena indicata, come l’occhio in OBS. Non è un mute audio. Una modifica a Program o a una scena riutilizzata può avere effetto in onda; Advanced Scene Switcher può modificarla nuovamente.</p>
 </section>
 <section class="panel setup-next">
  <div class="section-head switch-head"><h2>Esito comandi</h2><button type="button" id="sw-cancel" class="ghost" hidden disabled>Annulla prima dell'invio</button></div>
@@ -46,5 +62,5 @@ pageStart('Regia live',true);
 </section>
 </div>
 <noscript><p>Abilita JavaScript per utilizzare la regia live.</p></noscript>
-<script src="assets/switcher.js?v=0.5.0" defer></script>
+<script src="assets/switcher.js?v=0.6.0" defer></script>
 <?php endif; pageEnd(); ?>

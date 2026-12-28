@@ -31,6 +31,8 @@ public partial class MainWindow
         ObsRemoteBox.IsChecked=_obsSettings.RemoteEnabled;
         ObsSelectionRemoteBox.IsChecked=_obsSettings.RemoteSelectionEnabled;
         ObsSwitchRemoteBox.IsChecked=_obsSettings.RemoteSwitchEnabled;
+        ObsSourceRemoteBox.IsChecked=_obsSettings.RemoteSourceEnabled;
+        ObsRecordRemoteBox.IsChecked=_obsSettings.RemoteRecordEnabled;
         _obsTimer.Interval=TimeSpan.FromSeconds(_obsSettings.RemoteSwitchEnabled?3:5);
         FillNetworkOptions(_obsSettings.NetworkId);
         MultiviewBox.IsChecked=_obsSettings.MultiviewEnabled;
@@ -79,12 +81,17 @@ public partial class MainWindow
             state is ("ready" or "streaming")&&
             ScheduleRules.SwitchAllowed(_schedule,UtcNow(),_scheduleClockOk,state=="streaming");
     }
+    private bool ManualOutputPermitted()=>!_closed&&!_scheduleFault&&!_scheduleActionBusy&&
+        ScheduleRules.ManualOutputAllowed(_schedule,UtcNow(),_scheduleClockOk);
     private ObsDetails? DetailsForHeartbeat()
     {
         if(_detailsVersion!=1||_obsBusy||_obsObserved==0||Stopwatch.GetElapsedTime(_obsObserved)>TimeSpan.FromSeconds(15))return null;
         return _obsDetails with {
             SelectionEnabled=_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled&&_obsSettings.RemoteSelectionEnabled,
             SwitchEnabled=SwitchPermitted(),
+            SourceEnabled=SwitchPermitted()&&_obsSettings.RemoteSourceEnabled&&_obsDetails.Switcher?.Items is not null,
+            OutputControl=ManualOutputPermitted()&&_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled,
+            RecordEnabled=_obsSettings.RemoteRecordEnabled,
             Switcher=_obsSettings.RemoteSwitchEnabled?_obsDetails.Switcher:null
         };
     }
@@ -120,8 +127,11 @@ public partial class MainWindow
         bool manual=!_obsBusy&&!ScheduleReserved;
         ObsOpenButton.IsEnabled=manual&&s.State=="closed";
         ObsCloseButton.IsEnabled=manual&&s.State=="ready"&&s.SafeToClose;
-        ObsStartButton.IsEnabled=manual&&s.State=="ready";
-        ObsStopButton.IsEnabled=manual&&(s.State is "streaming" or "reconnecting");
+        bool output=manual&&ManualOutputPermitted();
+        ObsStartButton.IsEnabled=output&&s.State=="ready";
+        ObsStopButton.IsEnabled=output&&(s.State is "streaming" or "reconnecting");
+        ObsStartRecordButton.IsEnabled=output&&(s.State is "ready" or "streaming" or "reconnecting")&&!s.Recording;
+        ObsStopRecordButton.IsEnabled=output&&(s.State is "ready" or "streaming" or "reconnecting")&&s.Recording;
         ObsSaveButton.IsEnabled=ObsBrowseButton.IsEnabled=manual;
         var d=_obsDetails;
         var sw=d.Switcher?.Context;
@@ -155,7 +165,9 @@ public partial class MainWindow
         if(_obsBusy||ScheduleReserved)return;
         try{
             if(!int.TryParse(ObsPortBox.Text,out int port))throw new ArgumentException();
-            var next=new ObsSettings(ObsPathBox.Text.Trim().Trim('"'),port,ObsPasswordBox.Password,ObsRemoteBox.IsChecked==true,(ObsNetworkBox.SelectedItem as NetworkOption)?.Id??"",ObsRemoteBox.IsChecked==true&&ObsSelectionRemoteBox.IsChecked==true,MultiviewBox.IsChecked==true,ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true);
+            var next=new ObsSettings(ObsPathBox.Text.Trim().Trim('"'),port,ObsPasswordBox.Password,ObsRemoteBox.IsChecked==true,(ObsNetworkBox.SelectedItem as NetworkOption)?.Id??"",ObsRemoteBox.IsChecked==true&&ObsSelectionRemoteBox.IsChecked==true,MultiviewBox.IsChecked==true,ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true,
+                ObsRemoteBox.IsChecked==true&&ObsSwitchRemoteBox.IsChecked==true&&ObsSourceRemoteBox.IsChecked==true,
+                ObsRemoteBox.IsChecked==true&&ObsRecordRemoteBox.IsChecked==true);
             if(!next.IsConfigured){
                 if(_obsSettings.RemoteEnabled&&ObsRemoteBox.IsChecked!=true){DisableRemoteObs();return;}
                 ObsSettingsText.Text="Indica un obs64.exe esistente, una porta valida e la password WebSocket.";return;
@@ -169,6 +181,12 @@ public partial class MainWindow
             if(next.RemoteSwitchEnabled&&!_obsSettings.RemoteSwitchEnabled&&MessageBox.Show(this,
                 "Consentire agli operatori della dashboard di cambiare scene e transizioni anche durante una diretta pianificata? Advanced Scene Switcher resta attivo.",
                 "Switching remoto",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsSwitchRemoteBox.IsChecked=false;return;}
+            if(next.RemoteSourceEnabled&&!_obsSettings.RemoteSourceEnabled&&MessageBox.Show(this,
+                "Consentire anche mostra/nascondi sorgenti nelle scene Program e Preview, durante la diretta? Il cambio può modificare il video in onda.",
+                "Visibilità sorgenti",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsSourceRemoteBox.IsChecked=false;return;}
+            if(next.RemoteRecordEnabled&&!_obsSettings.RemoteRecordEnabled&&MessageBox.Show(this,
+                "Consentire l’avvio e l’arresto remoto della registrazione locale OBS fuori dalle dirette riservate al palinsesto?",
+                "Registrazione remota",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){ObsRecordRemoteBox.IsChecked=false;return;}
             if(next.MultiviewEnabled&&!_obsSettings.MultiviewEnabled&&MessageBox.Show(this,
                 "Consentire agli utenti autenticati di vedere miniature Program e Preview di questa regia?",
                 "Multiview",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes){MultiviewBox.IsChecked=false;return;}
@@ -176,6 +194,7 @@ public partial class MainWindow
             ObsSettingsStore.Save(next);_obsSettings=next;
             ObsSelectionRemoteBox.IsChecked=next.RemoteSelectionEnabled;
             ObsSwitchRemoteBox.IsChecked=next.RemoteSwitchEnabled;
+            ObsSourceRemoteBox.IsChecked=next.RemoteSourceEnabled;ObsRecordRemoteBox.IsChecked=next.RemoteRecordEnabled;
             _obsTimer.Interval=TimeSpan.FromSeconds(next.RemoteSwitchEnabled?3:5);
             _lastStreamCounter=null;_lastNicCounter=null;_obsDetails=new();
             _obsSnapshot=new("blocked",RemoteEnabled:next.RemoteEnabled);_obsObserved=0;
@@ -187,9 +206,9 @@ public partial class MainWindow
     private void DisableRemoteSwitch_Click(object sender,RoutedEventArgs e)
     {
         // Available even during a scheduled live; never abort a command already sent to OBS.
-        var next=_obsSettings with {RemoteSwitchEnabled=false};
-        _obsSettings=next;ObsSwitchRemoteBox.IsChecked=false;_obsTimer.Interval=TimeSpan.FromSeconds(5);
-        _obsDetails=_obsDetails with {Switcher=null,SwitchEnabled=false};
+        var next=_obsSettings with {RemoteSwitchEnabled=false,RemoteSourceEnabled=false};
+        _obsSettings=next;ObsSwitchRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;_obsTimer.Interval=TimeSpan.FromSeconds(5);
+        _obsDetails=_obsDetails with {Switcher=null,SwitchEnabled=false,SourceEnabled=false};
         RefreshObs();
         try{ObsSettingsStore.Save(next);ObsSettingsText.Text="Switching remoto disattivato. Il palinsesto continua normalmente.";}
         catch{ObsSettingsText.Text="Switching disattivato in memoria; salvataggio non riuscito. Verifica prima di riavviare.";}
@@ -201,9 +220,9 @@ public partial class MainWindow
     }
     private void DisableRemoteObs()
     {
-        var next=_obsSettings with {RemoteEnabled=false,RemoteSelectionEnabled=false,RemoteSwitchEnabled=false};
+        var next=_obsSettings with {RemoteEnabled=false,RemoteSelectionEnabled=false,RemoteSwitchEnabled=false,RemoteSourceEnabled=false,RemoteRecordEnabled=false};
         // Disable in memory first, even if an on-disk write fails.
-        _obsSettings=next;ObsRemoteBox.IsChecked=false;ObsSelectionRemoteBox.IsChecked=false;ObsSwitchRemoteBox.IsChecked=false;
+        _obsSettings=next;ObsRemoteBox.IsChecked=false;ObsSelectionRemoteBox.IsChecked=false;ObsSwitchRemoteBox.IsChecked=false;ObsSourceRemoteBox.IsChecked=false;ObsRecordRemoteBox.IsChecked=false;
         _obsTimer.Interval=TimeSpan.FromSeconds(5);
         _obsSnapshot=_obsSnapshot with {RemoteEnabled=false};RefreshObs();
         ObsSettingsStore.Save(next);
@@ -226,20 +245,27 @@ public partial class MainWindow
         await RunObsAsync(action,"Locale",selected);
         if(!_closed&&!_busy&&!_blocked&&_credentials is not null){_timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();}
     }
-    private async Task<ObsOutcome> RunObsAsync(string action,string origin,string? target=null,ObsSwitchContext? context=null,long expiresAt=0)
+    private async Task<ObsOutcome> RunObsAsync(string action,string origin,string? target=null,ObsSwitchContext? context=null,long expiresAt=0,ObsSceneItem? item=null)
     {
-        bool switching=ObsSwitching.IsAction(action);
-        if(_obsBusy||_closed||(switching?origin!="Dashboard"||!SwitchPermitted()||expiresAt<=UtcNow():ScheduleReserved))return new("rejected","not_allowed");
+        bool switching=ObsSwitching.IsAction(action), output=ObsController.OutputAction(action), source=ObsSwitching.IsSource(action);
+        bool denied=switching
+            ?origin!="Dashboard"||!SwitchPermitted()||expiresAt<=UtcNow()||(source&&!_obsSettings.RemoteSourceEnabled)
+            :ScheduleReserved||(output&&(!ManualOutputPermitted()||(expiresAt>0&&expiresAt<=UtcNow())));
+        if(_obsBusy||_closed||denied)return new("rejected","not_allowed");
         _obsBusy=true;RefreshObs();ObsActionText.Text=origin+": comando in corso…";
         try{
             if(_obsProbeTask is {IsCompleted:false})await _obsProbeTask;
-            if(_closed)return new("rejected","not_allowed");
-            if(origin=="Dashboard"&&(!_obsSettings.RemoteEnabled||(ObsCatalog.IsSelection(action)&&!_obsSettings.RemoteSelectionEnabled)))return new("rejected","disabled");
+            if(_closed||output&&!ManualOutputPermitted())return new("rejected","not_allowed");
+            if(origin=="Dashboard"&&(!_obsSettings.RemoteEnabled||(ObsCatalog.IsSelection(action)&&!_obsSettings.RemoteSelectionEnabled)||(ObsController.RecordAction(action)&&!_obsSettings.RemoteRecordEnabled)))return new("rejected","disabled");
             var settings=_obsSettings;
+            Func<bool>? outputGuard=output
+                ?()=>ReferenceEquals(settings,_obsSettings)&&ManualOutputPermitted()&&(expiresAt==0||UtcNow()<expiresAt)&&
+                    (origin!="Dashboard"||(_obsSettings.RemoteEnabled&&(!ObsController.RecordAction(action)||_obsSettings.RemoteRecordEnabled)))
+                :null;
             var outcome=switching
                 ?await ObsController.ExecuteSwitchAsync(settings,action,target,context,_stop.Token,
-                    state=>ReferenceEquals(settings,_obsSettings)&&SwitchPermitted(state)&&UtcNow()<expiresAt)
-                :await ObsController.ExecuteAsync(settings,action,_stop.Token,target);
+                    state=>ReferenceEquals(settings,_obsSettings)&&SwitchPermitted(state)&&UtcNow()<expiresAt&&(!source||_obsSettings.RemoteSourceEnabled),item)
+                :await ObsController.ExecuteAsync(settings,action,_stop.Token,target,allow:outputGuard);
             if(!_closed){
                 ObsActionText.Text=origin+": "+(outcome.Outcome switch {
                     "success"=>"stato richiesto verificato.",
@@ -267,10 +293,10 @@ public partial class MainWindow
         ObsOutcome result;
         if(!_obsSettings.RemoteEnabled||!_obsSettings.IsConfigured)result=new("rejected","disabled");
         else if(!ObsController.KnownAction(command.Action)||_obsBusy)result=new("rejected","not_allowed");
-        else if(ObsSwitching.IsAction(command.Action)&&(Math.Abs(UtcNow()-reply.ServerUtc.ToUnixTimeSeconds())>5||
+        else if((ObsSwitching.IsAction(command.Action)||ObsController.OutputAction(command.Action)&&command.SwitchExpiresAt>0)&&(Math.Abs(UtcNow()-reply.ServerUtc.ToUnixTimeSeconds())>5||
             command.SwitchExpiresAt<=UtcNow()||command.SwitchExpiresAt>reply.ServerUtc.ToUnixTimeSeconds()+15))
             result=new("rejected","timeout");
-        else result=await RunObsAsync(command.Action,"Dashboard",command.Target,command.SwitchContext,command.SwitchExpiresAt);
+        else result=await RunObsAsync(command.Action,"Dashboard",command.Target,command.SwitchContext,command.SwitchExpiresAt,command.SourceItem);
         _obsResult=new(command.Id,result.Outcome,result.Code);
     }
 }

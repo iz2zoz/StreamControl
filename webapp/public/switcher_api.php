@@ -59,14 +59,18 @@ if($action==='status'){
     elseif(!$sw['stable'])$reason='Transizione in corso. Attendi.';
     elseif(!$s['remote_enabled'])$reason='Controllo remoto disabilitato.';
     else $reason='Pronto per lo switching.';
-    switchReply(200,['label'=>$agent['label'],'state'=>$state,'status'=>$status,'switcher'=>$sw,
-      'allowed'=>(bool)$allowed,'reason'=>$reason,'pending'=>$pending?['id'=>$pending['id'],'action'=>OBS_ACTIONS[$pending['action']]??$pending['action'],'cancelable'=>obsSwitchAction($pending['action'])&&$pending['dispatched_at']===null]:null,
+    $outputs=[];
+    foreach(['start_stream','stop_stream','start_record','stop_record'] as $output)
+        $outputs[$output]=(bool)(canManageRegies($user)&&$fresh&&$recent&&!$pending&&($d['output_control']??null)===true&&obsAllowed($s,$output,$d));
+    switchReply(200,['outputs'=>$outputs,'recording'=>$fresh&&in_array($state,['ready','streaming','reconnecting','closed'],true)?(bool)$s['recording']:null,
+      'source_allowed'=>(bool)($allowed&&!empty($d['source_enabled'])),'label'=>$agent['label'],'state'=>$state,'status'=>$status,'switcher'=>$sw,
+      'allowed'=>(bool)$allowed,'reason'=>$reason,'pending'=>$pending?['id'=>$pending['id'],'action'=>OBS_ACTIONS[$pending['action']]??$pending['action'],'cancelable'=>(obsSwitchAction($pending['action'])||obsOutputAction($pending['action']))&&$pending['dispatched_at']===null]:null,
       'last'=>$last?['id'=>$last['id'],'action'=>OBS_ACTIONS[$last['action']]??$last['action'],'target'=>$last['target_name'],
         'status'=>obsCommandLabel($last),'outcome'=>$last['outcome'],'result'=>OBS_RESULTS[$last['result_code']??'']??null]:null,
       'frame'=>$frame,'frame_updated'=>$frame?localDate($frameRow['updated_at']):null,
       'frame_enabled'=>(bool)($frameRow['enabled']??false),'updated'=>$sw?localDate($row['updated_at']):null]);
 }
-if(!obsSwitchAction($action)&&$action!=='cancel_command')switchReply(400,['error'=>'Comando sconosciuto.']);
+if(!obsSwitchAction($action)&&!obsOutputAction($action)&&$action!=='cancel_command')switchReply(400,['error'=>'Comando sconosciuto.']);
 $db->beginTransaction();
 try{
     accountLock();$actor=lockActor($user);
@@ -77,23 +81,29 @@ try{
         $command=field('command_id');
         if(!preg_match('/^[0-9a-f]{32}$/D',$command))throw new DomainException('Comando non valido.');
         $n=q("UPDATE sc_obs_commands SET outcome='canceled',result_code='canceled',finished_at=UTC_TIMESTAMP()
-             WHERE id=? AND agent_id=? AND action IN ('set_preview','set_program','take','set_transition') AND dispatched_at IS NULL AND outcome IS NULL AND expires_at>UTC_TIMESTAMP()",[$command,$id])->rowCount();
+             WHERE id=? AND agent_id=? AND action IN ('set_preview','set_program','take','set_transition','show_source','hide_source','start_stream','stop_stream','start_record','stop_record') AND dispatched_at IS NULL AND outcome IS NULL AND expires_at>UTC_TIMESTAMP()",[$command,$id])->rowCount();
         if(!$n)throw new DomainException('Comando già inviato, scaduto o annullato.');
         audit('user:'.$user['id'],'obs.canceled',$command);
     }else{
-        $target=field('target');$raw=field('context');
-        $context=strlen($raw)<=4096?obsSwitchContext(json_decode($raw,true,8)):null;
+        $target=obsSwitchAction($action)?field('target'):null;$raw=field('context');
+        $context=obsSwitchAction($action)&&strlen($raw)<=4096?obsSwitchContext(json_decode($raw,true,8)):null;
+        $rawItem=field('source_item');$item=obsSourceAction($action)&&strlen($rawItem)<=2048?obsSceneItem(json_decode($rawItem,true,8)):null;
+        if(obsOutputAction($action)&&(field('target')!==''||$raw!==''||$rawItem!==''))throw new DomainException('Parametri non validi.');
+        if(!obsSourceAction($action)&&$rawItem!=='')throw new DomainException('Parametri sorgente non previsti.');
         $s=q('SELECT * FROM sc_obs_status WHERE agent_id=?',[$id])->fetch()?:null;
         $r=q('SELECT * FROM sc_obs_details WHERE agent_id=?',[$id])->fetch()?:null;$d=obsDecodeDetails($r);
-        if(!$s||!obsFresh($s)||!$r||strtotime($r['updated_at'].' UTC')<time()-15||!obsAllowed($s,$action,$d,$target,$context))
+        if(!$s||!obsFresh($s)||!$r||strtotime($r['updated_at'].' UTC')<time()-15||(obsOutputAction($action)&&($d['output_control']??null)!==true)||!obsAllowed($s,$action,$d,$target,$context,$item))
             throw new DomainException('Stato o scena cambiati, comando non disponibile. Attendi il prossimo aggiornamento.');
         if(obsPending($id))throw new DomainException('È già presente un comando in attesa di esito.');
         if(!rate('obs-switch:'.$user['id'],120))throw new DomainException('Troppi comandi. Riprova più tardi.');
         $command=randomToken(16);
         q("INSERT INTO sc_obs_commands(id,agent_id,action,actor_id,actor_version,created_at,expires_at)
            VALUES(?,?,?,?,?,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 15 SECOND))",[$command,$id,$action,$user['id'],$user['auth_version']]);
-        q('INSERT INTO sc_obs_command_targets(command_id,target_name) VALUES(?,?)',[$command,$target]);
-        q('INSERT INTO sc_obs_switch_context(command_id,payload) VALUES(?,?)',[$command,json_encode($context,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+        if($target!==null)q('INSERT INTO sc_obs_command_targets(command_id,target_name) VALUES(?,?)',[$command,$target]);
+        if($context!==null){
+            $contextPayload=obsSourceAction($action)?['context'=>$context,'item'=>$item]:$context;
+            q('INSERT INTO sc_obs_switch_context(command_id,payload) VALUES(?,?)',[$command,json_encode($contextPayload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+        }
         audit('user:'.$user['id'],'obs.queued',$command);
     }
     $db->commit();switchReply(200,['id'=>$command,'message'=>$action==='cancel_command'?'Comando annullato.':'Comando in coda, attendi conferma OBS.']);

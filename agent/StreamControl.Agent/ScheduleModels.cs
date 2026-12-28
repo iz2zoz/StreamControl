@@ -62,6 +62,14 @@ internal static class ScheduleRules
         e.StartAt-e.PrepareAt<=7200&&e.StartAt-e.StreamAt<=3600&&e.StopAt-e.EndAt<=7200&&e.CloseAt-e.StopAt<=7200;
     internal static bool LeaseValid(ScheduleState s,long now)
         =>s.LastSync>0&&now>=s.LastSync-5&&now<=s.LeaseUntil;
+    // Manual output changes must not take ownership of a scheduled encoder or
+    // occupy the command slot during a near-due automation phase (40 s operation).
+    internal static bool ManualOutputAllowed(ScheduleState state,long now,bool clockOk)
+    {
+        if(!clockOk||state.Plan.Any(state.Reserved))return false;
+        if(!state.Enabled)return true;
+        return !state.Plan.Any(e=>!e.Canceled&&Phases.FirstOrDefault(p=>state.Result(e,p) is null) is string phase&&e.Due(phase)<=now+60);
+    }
     // Scene-only interventions are allowed in the stable live interval; never
     // relinquish scheduler ownership or delay a due phase to perform a switch.
     internal static bool SwitchAllowed(ScheduleState state,long now,bool clockOk,bool streaming)

@@ -49,5 +49,22 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
     interval();await flush();await flush();assert.equal(get('sw-take').disabled,true);
     get('sw-scene-buttons').children[1].click();await flush();await flush();
     assert.equal(posts.find(p=>p.action==='set_program').target,'RVM');
-    console.log('PASS: switcher UI fixture, stale image, pending guard, Preview, TAKE, direct Program');
+    const item={scene:'Camera',id:7,name:'Logo <test>',enabled:true};
+    snapshot={...snapshot,allowed:true,pending:null,source_allowed:true,switcher:{...sw,items:[item]},
+        outputs:{start_stream:false,stop_stream:false,start_record:false,stop_record:false},recording:false};
+    interval();await flush();await flush();
+    assert.equal(get('sw-start-record').disabled,true,'reserved output blocked');
+    const sourceButton=get('sw-source-list').children.find(x=>x.tagName==='BUTTON');
+    assert.ok(sourceButton);assert.equal(sourceButton.disabled,false);
+    sourceButton.click();await flush();await flush();
+    const hidden=posts.find(p=>p.action==='hide_source');assert.ok(hidden);
+    assert.deepEqual(JSON.parse(hidden.source_item),item);
+    snapshot={...snapshot,allowed:true,pending:null,output:true,source_allowed:false,
+        outputs:{start_stream:false,stop_stream:true,start_record:true,stop_record:false},recording:false};
+    interval();await flush();await flush();
+    assert.equal(get('sw-start-record').disabled,false);assert.equal(get('sw-stop-record').disabled,true);
+    assert.ok(get('sw-source-list').children.find(x=>x.tagName==='BUTTON').disabled);
+    get('sw-start-record').click();await flush();await flush();
+    const rec=posts.find(p=>p.action==='start_record');assert.ok(rec);assert.ok(!('target' in rec)&&!('context' in rec));
+    console.log('PASS: switcher UI fixture, stale image, pending guard, Preview, TAKE, direct Program, scoped visibility and output commands');
 })().catch(err=>{console.error(err);process.exitCode=1;});

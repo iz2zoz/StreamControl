@@ -21,6 +21,10 @@ Check(ScheduleRules.SwitchAllowed(launched,e.StreamAt+60,true,true),"scene-only 
 Check(!ScheduleRules.SwitchAllowed(launched,e.StopAt-15,true,true),"switching blocked before scheduled stop");
 Check(!ScheduleRules.SwitchAllowed(launched,e.StreamAt+60,true,false),"reserved event requires actual live output");
 Check(!ScheduleRules.SwitchAllowed(launched,e.StreamAt+60,false,true),"clock guard prevents switch");
+Check(ScheduleRules.ManualOutputAllowed(state,t-61,true),"manual output well before scheduled preparation");
+Check(!ScheduleRules.ManualOutputAllowed(state,t-30,true),"manual output blocked near scheduled preparation");
+Check(!ScheduleRules.ManualOutputAllowed(launched,e.StreamAt+60,true),"scheduler ownership blocks manual output even during safe switching interval");
+Check(!ScheduleRules.ManualOutputAllowed(state,t-61,false),"clock guard prevents manual output");
 Check(ScheduleRules.Next(launched with{Enabled=false,LeaseUntil=t},e.StopAt,true) is {Phase:"stop",SkipCode:null},"owned stop survives pause and expired lease");
 Check(ScheduleRules.Next(launched,e.StopAt+301,true)?.SkipCode=="expired","no late stop");
 var stopped=launched.Put(new(e.Id,e.Revision,"stop","ok","verified",e.StopAt));

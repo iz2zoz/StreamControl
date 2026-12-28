@@ -434,6 +434,69 @@ require(obs_beat(obs_agent,obs_info,state="streaming",safe=False)["obs_command"]
 require(switch_req(owner,sc,"status",watch=queued["id"])["last"]["outcome"]=="canceled","legacy agent cancels queued switch")
 print("PASS: live switcher permissions, exact context, expiry, dispatch once, cancel and verified result")
 
+# 0.6.0: visibility is scoped to an exact scene item and output actions are
+# gated separately from the permission to switch during scheduled streaming.
+source={"scene":"Camera","id":7,"name":"Logo <test>","enabled":True}
+preview_source={**source,"scene":ctx["preview"],"enabled":False}
+def extended_beat(items=None,output=False,recording=False,record_enabled=True,result=None,state="streaming"):
+    payload={"agent_id":obs_info["agent_id"],"hostname":"OBS-TEST","agent_version":"0.6.0",
+             "obs":{"state":state,"recording":recording,"safe_to_close":state=="ready" and not recording,"remote_enabled":True},
+             "obs_details":{**live,"switch_enabled":True,"source_enabled":True,"output_control":output,
+                            "record_enabled":record_enabled,"switcher":{**sw,"items":items if items is not None else [source,preview_source]}}}
+    if result:payload["obs_result"]=result
+    return json.loads(obs_agent.req("/api.php?action=heartbeat",200,body=payload,token=obs_info["token"]))
+def source_command(action,item,expected=200,client=owner,csrf=sc):
+    return switch_req(client,csrf,action,expected,target=item["name"],context=json.dumps(ctx),source_item=json.dumps(item))
+extended_beat()
+status=switch_req(owner,sc,"status")
+require(status["source_allowed"] and not any(status["outputs"].values()),"sources remain available but reserved output controls blocked")
+require(not switch_req(viewer,vc,"status")["source_allowed"],"viewer cannot change source visibility")
+source_command("hide_source",source,403,viewer,vc)
+source_command("hide_source",{**source,"id":777},409)
+source_command("show_source",source,409)
+switch_req(owner,sc,"stop_stream",409)
+switch_req(owner,sc,"start_record",409)
+queued=source_command("hide_source",source)
+hidden={**source,"enabled":False}
+require(extended_beat(items=[hidden,preview_source])["obs_command"] is None,"local source change cancels stale queued visibility command")
+require(switch_req(owner,sc,"status",watch=queued["id"])["last"]["outcome"]=="canceled","stale source cancellation visible")
+queued=source_command("show_source",hidden)
+cmd=extended_beat(items=[hidden,preview_source])["obs_command"]
+require(cmd["id"]==queued["id"] and cmd["source_item"]==hidden and cmd["switch_context"]==ctx and cmd["action"]=="show_source","scene/item/state scoped visibility command")
+require(extended_beat(items=[hidden,preview_source])["obs_command"] is None,"visibility command delivered once")
+extended_beat(result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
+require(switch_req(owner,sc,"status",watch=cmd["id"])["last"]["outcome"]=="success","visibility verified result")
+extended_beat(output=True,record_enabled=False)
+switch_req(owner,sc,"start_record",409)
+extended_beat(output=True)
+status=switch_req(owner,sc,"status")
+require(status["outputs"]["start_record"] and status["outputs"]["stop_stream"] and not status["recording"],"streaming and recording status independent")
+switch_req(viewer,vc,"start_record",403)
+switch_req(owner,sc,"start_record",409,target="arbitrary")
+queued=switch_req(owner,sc,"start_record")
+require(extended_beat(output=False)["obs_command"] is None,"scheduler output reservation at dispatch blocks start record")
+extended_beat(output=True)
+queued=switch_req(owner,sc,"start_record")
+cmd=extended_beat(output=True)["obs_command"]
+require(cmd["id"]==queued["id"] and cmd["action"]=="start_record" and "target" not in cmd and cmd["switch_expires_at"]>int(time.time()),"typed short-lived record command")
+extended_beat(output=True,recording=True,result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
+status=switch_req(owner,sc,"status",watch=cmd["id"])
+require(status["recording"] and status["outputs"]["stop_record"] and not status["outputs"]["start_record"],"record start state verified")
+queued=switch_req(owner,sc,"stop_record")
+cmd=extended_beat(output=True,recording=True)["obs_command"]
+require(cmd["id"]==queued["id"] and cmd["action"]=="stop_record","stop record delivered")
+extended_beat(output=True,result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
+queued=switch_req(owner,sc,"stop_stream")
+cmd=extended_beat(output=True)["obs_command"]
+require(cmd["id"]==queued["id"] and cmd["action"]=="stop_stream","stop stream delivered")
+extended_beat(output=True,state="ready",result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
+require(switch_req(owner,sc,"status")["outputs"]["start_stream"],"start stream available once stopped")
+queued=switch_req(owner,sc,"start_stream")
+cmd=extended_beat(output=True,state="ready")["obs_command"]
+require(cmd["id"]==queued["id"] and cmd["action"]=="start_stream","start stream delivered")
+extended_beat(output=True,result={"id":cmd["id"],"outcome":"success","result_code":"verified"})
+print("PASS: scoped source visibility, local consent, reservation protection, recording and streaming commands")
+
 # 0.3.0: persisted schedule, recurrence, conflict, scope, revision and outbox.
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo

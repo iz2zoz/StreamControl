@@ -53,11 +53,13 @@ internal sealed class ObsProtocol : IDisposable
         }
         using var doc=JsonDocument.Parse(buffer.ToArray());return doc.RootElement.Clone();
     }
-    internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct,string? target=null)
+    internal async Task<JsonElement> RequestAsync(string type,CancellationToken ct,string? target=null,int? itemId=null,bool? itemEnabled=null)
     {
         // Only requests used by this agent; no arbitrary commands or request data.
-        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection" or "GetCurrentProgramScene" or "GetStudioModeEnabled" or "GetCurrentPreviewScene" or "GetSourceScreenshot" or "GetSceneList" or "GetSceneTransitionList" or "GetCurrentSceneTransitionCursor" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition" or "TriggerStudioModeTransition"))
+        if(type is not ("GetStreamStatus" or "GetRecordStatus" or "GetOutputList" or "StartStream" or "StopStream" or "StartRecord" or "StopRecord" or "GetSceneItemList" or "SetSceneItemEnabled" or "GetStats" or "GetProfileList" or "GetSceneCollectionList" or "SetCurrentProfile" or "SetCurrentSceneCollection" or "GetCurrentProgramScene" or "GetStudioModeEnabled" or "GetCurrentPreviewScene" or "GetSourceScreenshot" or "GetSceneList" or "GetSceneTransitionList" or "GetCurrentSceneTransitionCursor" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition" or "TriggerStudioModeTransition"))
             throw new ArgumentException("Richiesta OBS non consentita.");
+        if(type!="SetSceneItemEnabled"&&(itemId is not null||itemEnabled is not null))
+            throw new ArgumentException("Parametri sorgente non previsti.");
         string id=Guid.NewGuid().ToString("N");
         if(type is "SetCurrentProfile" or "SetCurrentSceneCollection" or "SetCurrentPreviewScene" or "SetCurrentProgramScene" or "SetCurrentSceneTransition"){
             if(!ObsCatalog.ValidName(target))throw new ArgumentException("Nome OBS non valido.");
@@ -68,6 +70,13 @@ internal sealed class ObsProtocol : IDisposable
                 _=>new {sceneName=target}
             };
             await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData}},ct);
+        }else if(type=="GetSceneItemList"){
+            if(!ObsCatalog.ValidName(target))throw new ArgumentException("Scena non valida.");
+            await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData=new {sceneName=target}}},ct);
+        }else if(type=="SetSceneItemEnabled"){
+            if(!ObsCatalog.ValidName(target)||itemId is null||itemId.Value<0||itemEnabled is null)
+                throw new ArgumentException("Sorgente non valida.");
+            await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData=new {sceneName=target,sceneItemId=itemId.Value,sceneItemEnabled=itemEnabled.Value}}},ct);
         }else if(type=="GetSourceScreenshot"){
             if(!ObsCatalog.ValidName(target))throw new ArgumentException("Scena non valida.");
             await SendAsync(new {op=6,d=new {requestType=type,requestId=id,requestData=new {sourceName=target,imageFormat="jpg",imageWidth=320,imageCompressionQuality=45}}},ct);

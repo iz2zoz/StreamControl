@@ -14,7 +14,8 @@ internal sealed record ObsCommand(
     [property:JsonPropertyName("action")] string Action,
     [property:JsonPropertyName("target")] string? Target=null,
     [property:JsonPropertyName("switch_context")] ObsSwitchContext? SwitchContext=null,
-    [property:JsonPropertyName("switch_expires_at")] long SwitchExpiresAt=0);
+    [property:JsonPropertyName("switch_expires_at")] long SwitchExpiresAt=0,
+    [property:JsonPropertyName("source_item")] ObsSceneItem? SourceItem=null);
 internal sealed record ObsCommandResult(
     [property:JsonPropertyName("id")] string Id,
     [property:JsonPropertyName("outcome")] string Outcome,
@@ -22,7 +23,9 @@ internal sealed record ObsCommandResult(
 internal sealed record ObsOutcome(string Outcome,string Code);
 internal static partial class ObsController
 {
-    internal static bool KnownAction(string? action)=>(action is "open" or "close" or "start_stream" or "stop_stream" or "set_profile" or "set_collection")||ObsSwitching.IsAction(action);
+    internal static bool KnownAction(string? action)=>(action is "open" or "close" or "start_stream" or "stop_stream" or "start_record" or "stop_record" or "set_profile" or "set_collection")||ObsSwitching.IsAction(action);
+    internal static bool OutputAction(string? action)=>action is "start_stream" or "stop_stream" or "start_record" or "stop_record";
+    internal static bool RecordAction(string? action)=>action is "start_record" or "stop_record";
     // A single obs64.exe, same configured binary and Windows session. Ambiguous or
     // elevated processes are not managed. Never launch another instance blindly.
     private static Process? Find(ObsSettings s)
@@ -78,7 +81,7 @@ internal static partial class ObsController
         }catch(ObsRequestException){}
         catch{return basic with {Details=details};}
         if(s.RemoteSwitchEnabled){
-            try{details=details with {Switcher=await ObsSwitching.ReadAsync(ws,ct)};}
+            try{details=details with {Switcher=await ObsSwitching.ReadAsync(ws,ct,s.RemoteEnabled&&s.RemoteSourceEnabled)};}
             catch(ObsRequestException){}
             catch{return basic with {Details=details};}
         }
@@ -108,9 +111,10 @@ internal static partial class ObsController
             }catch{return new("unreachable",RemoteEnabled:settings.RemoteEnabled);}
         }
     }
-    internal static async Task<ObsOutcome> ExecuteAsync(ObsSettings s,string action,CancellationToken ct,string? target=null,ProcessStamp? expectedProcess=null)
+    internal static async Task<ObsOutcome> ExecuteAsync(ObsSettings s,string action,CancellationToken ct,string? target=null,ProcessStamp? expectedProcess=null,Func<bool>? allow=null)
     {
         if(!KnownAction(action)||ObsSwitching.IsAction(action)||!s.IsConfigured||(ObsCatalog.IsSelection(action)?!ObsCatalog.ValidName(target):target is not null))return new("rejected","not_allowed");
+        if(allow is not null&&!allow())return new("rejected","not_allowed");
         bool submitted=false;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(40));
         var token=timeout.Token;
@@ -154,13 +158,22 @@ internal static partial class ObsController
                     if(final.State!="ready"||!final.SafeToClose||final.Recording||process.HasExited)return new("rejected","not_allowed");
                     submitted=true;
                     await ws.RequestAsync(profile?"SetCurrentProfile":"SetCurrentSceneCollection",requestToken,target);
+                }else if(RecordAction(action)){
+                    if(before.State is not ("ready" or "streaming" or "reconnecting"))return new("rejected","not_allowed");
+                    bool desired=action=="start_record";
+                    if(before.Recording==desired)return new("success","already");
+                    if(allow is not null&&!allow())return new("rejected","changed");
+                    requestToken.ThrowIfCancellationRequested();
+                    submitted=true;await ws.RequestAsync(desired?"StartRecord":"StopRecord",requestToken);
                 }else if(action=="start_stream"){
                     if(before.State is "streaming" or "reconnecting")return new("success","already");
                     if(before.State!="ready")return new("rejected","not_allowed");
+                    if(allow is not null&&!allow())return new("rejected","changed");
                     submitted=true;await ws.RequestAsync("StartStream",requestToken);
                 }else{
                     if(before.State=="ready")return new("success","already");
                     if(before.State is not ("streaming" or "reconnecting"))return new("rejected","not_allowed");
+                    if(allow is not null&&!allow())return new("rejected","changed");
                     submitted=true;await ws.RequestAsync("StopStream",requestToken);
                 }
             }
@@ -185,6 +198,8 @@ internal static partial class ObsController
                 "close"=>after.State=="closed",
                 "start_stream"=>after.State=="streaming",
                 "stop_stream"=>after.State=="ready"||after.State=="closed",
+                "start_record"=>after.State is ("ready" or "streaming" or "reconnecting")&&after.Recording,
+                "stop_record"=>after.State is ("ready" or "streaming" or "reconnecting")&&!after.Recording,
                 "set_profile"=>after.State=="ready"&&after.Details?.Profile==target,
                 "set_collection"=>after.State=="ready"&&after.Details?.Collection==target,
                 _=>false
