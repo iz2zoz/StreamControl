@@ -24,15 +24,12 @@ internal sealed record UpdateReceipt(
     [property:JsonPropertyName("agent_id")] string AgentId,
     [property:JsonPropertyName("outcome")] string Outcome,
     [property:JsonPropertyName("code")] string Code);
-internal sealed record UpdateJob(string Id,string AgentId,string CurrentVersion,ReleaseEnvelope Envelope,int ParentPid,long ParentStarted,long Deadline);
+internal sealed record UpdateJob(string Id,string AgentId,string CurrentVersion,ReleaseEnvelope Envelope,int ParentPid,long ParentStarted,long Deadline,string? InstallDirectory=null);
 internal static class UpdateProtocol
 {
     internal const string Repository="iz2zoz/StreamControl";
     internal const long MaxInstaller=300L*1024*1024;
     internal static readonly string DataRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"StreamControl","updates");
-    internal static readonly string InstallRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","StreamControl Agent");
-    internal static string AgentExe=>Path.Combine(InstallRoot,"StreamControl.Agent.exe");
-    internal static string HelperExe=>Path.Combine(InstallRoot,"StreamControl.Updater.exe");
     internal static bool Hex(string? value,int n)=>value is not null&&value.Length==n&&Regex.IsMatch(value,@"\A[0-9a-f]+\z");
     internal static bool ValidVersion(string? v)=>v is not null&&Regex.IsMatch(v,@"\A(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\z");
     internal static bool Newer(string version,string current)=>ValidVersion(version)&&ValidVersion(current)&&System.Version.Parse(version)>System.Version.Parse(current);
@@ -94,7 +91,6 @@ internal static class UpdateProtocol
         finally{if(File.Exists(temporary))File.Delete(temporary);}
     }
     internal static string ReceiptPath=>Path.Combine(DataRoot,"receipt.json");
-    internal static bool InstalledHere(string? path)=>string.Equals(path,AgentExe,StringComparison.OrdinalIgnoreCase)&&File.Exists(HelperExe);
     internal static void VerifyFile(string path,ReleaseManifest m)
     {
         using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);

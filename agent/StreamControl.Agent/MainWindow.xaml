@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.10.0 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.10.1 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -114,7 +114,8 @@
         <StackPanel Margin="0,0,8,0"><TextBlock Text="Ora inizio manutenzione (0–23)"/><TextBox x:Name="UpdateStartBox" MaxLength="2"/></StackPanel>
         <StackPanel Grid.Column="1"><TextBlock Text="Ora fine (0–23, locale)"/><TextBox x:Name="UpdateEndBox" MaxLength="2"/></StackPanel>
        </Grid>
-       <TextBlock Text="Installazione standard per utente. OBS deve essere chiuso, il palinsesto sincronizzato e senza eventi vicini. La modalità automatica rispetta la finestra locale." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,10"/>
+       <TextBlock x:Name="UpdateInstallationText" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,8"/>
+       <TextBlock Text="Installazione Inno Setup per utente (anche in directory personalizzata). OBS deve essere chiuso, il palinsesto sincronizzato e senza eventi vicini. La modalità automatica rispetta la finestra locale." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,10"/>
        <WrapPanel><Button Click="SaveUpdate_Click" Content="Salva configurazione aggiornamenti" Margin="0,0,8,8"/><Button Click="CheckUpdate_Click" Content="Controlla versione" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/></WrapPanel>
        <TextBlock x:Name="UpdateStatusText" Foreground="{StaticResource MutedBrush}"/>
       </StackPanel>

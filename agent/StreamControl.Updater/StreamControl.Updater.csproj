@@ -10,5 +10,5 @@
   <SelfContained>true</SelfContained>
   <RuntimeIdentifier>win-x64</RuntimeIdentifier>
  </PropertyGroup>
- <ItemGroup><Compile Include="../StreamControl.Agent/UpdateProtocol.cs" Link="UpdateProtocol.cs"/></ItemGroup>
+ <ItemGroup><Compile Include="../StreamControl.Agent/UpdateProtocol.cs" Link="UpdateProtocol.cs"/><Compile Include="../StreamControl.Agent/UpdateInstallation.cs" Link="UpdateInstallation.cs"/></ItemGroup>
 </Project>

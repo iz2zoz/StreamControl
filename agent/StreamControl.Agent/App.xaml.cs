@@ -18,7 +18,7 @@ public partial class App : Application
                 var id=e.Args[1];var folder=UpdateProtocol.JobFolder(id);
                 var job=UpdateProtocol.Read<UpdateJob>(Path.Combine(folder,"job.json"),20000);
                 var manifest=UpdateProtocol.Verify(job.Envelope,UpdateProtocol.LoadPreferences().PublicKey);
-                if(job.Id!=id||manifest.Version!=AgentApi.Version||!UpdateProtocol.InstalledHere(Environment.ProcessPath)||typeof(App).Assembly.GetName().Version?.ToString(3)!=manifest.Version)throw new InvalidDataException();
+                if(job.Id!=id||manifest.Version!=AgentApi.Version||!UpdateInstallation.TryResolve(Environment.ProcessPath,out var installation,out _)||!installation!.MatchesJob(job)||typeof(App).Assembly.GetName().Version?.ToString(3)!=manifest.Version)throw new InvalidDataException();
                 var credential=CredentialStore.Load()??throw new InvalidDataException();
                 if(credential.AgentId!=job.AgentId)throw new InvalidDataException();
                 _=PreferencesStore.Load();_=ObsSettingsStore.Load();

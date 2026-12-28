@@ -1,10 +1,10 @@
-# StreamControl — 0.10.0 alpha (agent 0.10.0)
+# StreamControl — 0.10.1 alpha (agent 0.10.1)
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.10.0
+## Cosa c'è nella versione 0.10.1
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Personalizzazione grafica tramite immagini locali opzionali, varianti verticali e custom.css persistente.
@@ -49,7 +49,7 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 **Non ancora presente:** controllo delle sorgenti annidate, T-bar e gestione avanzata delle transizioni, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.10.0 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.10.1 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 - Override di singola occorrenza (locale e remoto): start anticipato, sospensione e ripresa, prolungamento temporaneo/indeterminato e stop anticipato con proprietà verificata, cache durabile e conferma della regia.
@@ -62,7 +62,11 @@ verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 - Aggiornamenti remoti agent tramite GitHub Releases e manifest RSA firmato, con consenso locale, controllo palinsesto e OBS, finestra manutenzione, storico, verifica post-installazione e ripristino dei binari in caso di errore.
 
+- Supporto agli aggiornamenti remoti da directory personalizzate installate tramite Inno Setup; controllo registrazione locale e permessi, ripristino indipendente dal volume, diagnostica distinta.
+
 ## Aggiornamento
+
+[Guida aggiornamento 0.10.1](docs/RELEASE_0.10.1.md).
 
 [Guida configurazione e collaudo aggiornamenti remoti 0.10.0](docs/RELEASE_0.10.0.md).
 

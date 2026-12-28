@@ -26,31 +26,47 @@ public partial class MainWindow
         UpdateModeBox.SelectedIndex=Array.IndexOf(UpdateModes,_updatePrefs.Mode);
         UpdateKeyBox.Text=_updatePrefs.PublicKey;UpdateStartBox.Text=_updatePrefs.StartHour.ToString();UpdateEndBox.Text=_updatePrefs.EndHour.ToString();
         UpdateFingerprintText.Text=UpdateKeyStatus();
+        ShowUpdateInstallation();
         _updateTimer.Tick+=async (_,_)=>await CheckUpdatesAsync();
         _updateTimer.Start();
     }
     private string UpdateKeyStatus()=>_updatePrefs.PublicKey.Length==0?"Nessuna chiave di firma configurata.": "SHA-256: "+UpdateProtocol.Fingerprint(_updatePrefs.PublicKey);
+    private void ShowUpdateInstallation()
+    {
+        if(UpdateInstallation.TryResolve(Environment.ProcessPath,out var installation,out var diagnostic))
+            UpdateInstallationText.Text="Installazione Inno Setup: "+installation!.DirectoryPath;
+        else UpdateInstallationText.Text=diagnostic;
+    }
     private void SaveUpdate_Click(object sender,RoutedEventArgs e)
     {
         if(_updateBusy||UpdateModeBox.SelectedIndex<0)return;
         try{
-            if(!int.TryParse(UpdateStartBox.Text,out int start)||!int.TryParse(UpdateEndBox.Text,out int end)||start is <0 or >23||end is <0 or >23||start==end)throw new ArgumentException();
+            if(!int.TryParse(UpdateStartBox.Text,out int start)||!int.TryParse(UpdateEndBox.Text,out int end)||start is <0 or >23||end is <0 or >23||start==end){UpdateStatusText.Text="Orari non validi: inserisci due ore distinte tra 0 e 23.";return;}
             var next=new UpdatePreferences(UpdateModes[UpdateModeBox.SelectedIndex],UpdateKeyBox.Text.Trim(),start,end);
-            if(next.PublicKey.Length>0)_=UpdateProtocol.Fingerprint(next.PublicKey);
-            if(next.Mode is ("manual" or "auto")&&(next.PublicKey.Length==0||!UpdateProtocol.InstalledHere(Environment.ProcessPath)))throw new InvalidDataException();
+            if(next.PublicKey.Length>0){
+                try{_=UpdateProtocol.Fingerprint(next.PublicKey);}
+                catch{UpdateStatusText.Text="Chiave RSA pubblica PEM non valida. Sono supportate chiavi 3072/4096 bit.";return;}
+            }
+            if(next.Mode is ("manual" or "auto")){
+                if(next.PublicKey.Length==0){UpdateStatusText.Text="Configurare prima la chiave pubblica di firma.";return;}
+                if(!UpdateInstallation.TryResolve(Environment.ProcessPath,out var installation,out var diagnostic,true)){
+                    UpdateStatusText.Text=diagnostic;ShowUpdateInstallation();return;
+                }
+                UpdateInstallationText.Text="Installazione Inno Setup verificata: "+installation!.DirectoryPath;
+            }
             if((next.PublicKey!=_updatePrefs.PublicKey||next.Mode!=_updatePrefs.Mode)&&next.Mode!="off"&&MessageBox.Show(this,
                 "Fidarsi della chiave pubblica indicata e della modalità selezionata? Verifica l'impronta con la chiave di release ottenuta da una fonte fidata. Gli aggiornamenti installano codice con i permessi di questo utente.",
                 "Aggiornamenti agent",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
             UpdateProtocol.Save(Path.Combine(UpdateProtocol.DataRoot,"preferences.json"),next);_updatePrefs=next;
             UpdateFingerprintText.Text=UpdateKeyStatus();UpdateStatusText.Text="Impostazioni salvate.";
             _=CheckUpdatesAsync();
-        }catch{UpdateStatusText.Text="Impostazioni non valide. Serve la chiave RSA pubblica 3072/4096, l'installazione standard e orari distinti (0–23).";}
+        }catch{UpdateStatusText.Text="Impossibile salvare le impostazioni aggiornamenti. Verifica i permessi della cartella dati.";}
     }
     private async void CheckUpdate_Click(object sender,RoutedEventArgs e)=>await CheckUpdatesAsync();
     private string UpdateReadiness()
     {
         if(_updatePrefs.Mode is not ("manual" or "auto"))return "policy";
-        if(_updatePrefs.PublicKey.Length==0||!UpdateProtocol.InstalledHere(Environment.ProcessPath))return "installation";
+        if(_updatePrefs.PublicKey.Length==0||!UpdateInstallation.TryResolve(Environment.ProcessPath,out _,out _))return "installation";
         if(_updatePrefs.Mode=="auto"&&!UpdateProtocol.InWindow(_updatePrefs,DateTime.Now))return "window";
         if(_closed||_blocked||_credentials is null||_failures>0||_busy||_obsBusy||_scheduleActionBusy||_scheduleSyncing||_obsResult is not null||_obsProbeTask is {IsCompleted:false})return "busy";
         var now=UtcNow();
@@ -84,6 +100,9 @@ public partial class MainWindow
                 "window"=>"fuori finestra manutenzione","busy"=>"agent occupato","schedule"=>"palinsesto non sicuro",
                 "obs"=>"OBS non chiuso o non verificato","ready"=>"in attesa di autorizzazione",_=>"non disponibile"});
             if(!UpdateProtocol.Hex(reply.JobId,32)||reason!="ready"||UpdateReadiness()!="ready")return;
+            if(!UpdateInstallation.TryResolve(Environment.ProcessPath,out var installation,out var diagnostic,true)){
+                UpdateStatusText.Text=diagnostic;return;
+            }
             string id=reply.JobId!;folder=UpdateProtocol.JobFolder(id);
             if(Directory.Exists(folder)){UpdateStatusText.Text="Tentativo precedente presente; richiedi un nuovo comando.";return;}
             Directory.CreateDirectory(folder);created=true;
@@ -95,10 +114,14 @@ public partial class MainWindow
             if(approval.Approved&&approval.JobId==id)claimedId=id;
             if(!approval.Approved||approval.JobId!=id||approval.Envelope!=reply.Envelope||Math.Abs(UtcNow()-approval.ServerAt)>5||
                 _closed||!ReferenceEquals(credentials,_credentials)||!ReferenceEquals(prefs,_updatePrefs)||UpdateReadiness()!="ready")return;
+            if(!UpdateInstallation.TryResolve(Environment.ProcessPath,out var confirmedInstall,out var installError,true)||
+                !UpdateInstallation.Same(installation!.DirectoryPath,confirmedInstall!.DirectoryPath)){
+                UpdateStatusText.Text=string.IsNullOrEmpty(installError)?"Directory d'installazione cambiata.":installError;return;
+            }
             using var self=Process.GetCurrentProcess();
-            var job=new UpdateJob(id,credentials.AgentId,AgentApi.Version,reply.Envelope,self.Id,self.StartTime.ToUniversalTime().Ticks,UtcNow()+120);
+            var job=new UpdateJob(id,credentials.AgentId,AgentApi.Version,reply.Envelope,self.Id,self.StartTime.ToUniversalTime().Ticks,UtcNow()+120,confirmedInstall!.DirectoryPath);
             UpdateProtocol.Save(Path.Combine(folder,"job.json"),job);
-            File.Copy(UpdateProtocol.HelperExe,Path.Combine(folder,"StreamControl.Updater.exe"));
+            File.Copy(confirmedInstall!.HelperExe,Path.Combine(folder,"StreamControl.Updater.exe"));
             var psi=new ProcessStartInfo(Path.Combine(folder,"StreamControl.Updater.exe")){UseShellExecute=false,WorkingDirectory=folder};
             psi.ArgumentList.Add(id);
             using var helper=Process.Start(psi)??throw new InvalidOperationException();
