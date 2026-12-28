@@ -628,6 +628,39 @@ sync.update(revision=gate["revision"],day=gate["day"])
 authorized=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
 require(authorized["revision"]>gate["revision"] and any(x["id"]==pending["id"] for x in authorized["events"]) and
         all(x["id"]!=pending["id"] for x in authorized["pending_events"]),"prepared broadcast enters executable plan")
+# The alert is deliberately not a scheduler authorization gate.
+chat_id=pending["id"]
+def chat_panel():
+    html=owner.req("/youtube.php",200)
+    return html.split('id="chat-'+chat_id+'"',1)[1].split('</article>',1)[0]
+require("Chat richiesta: No" in chat_panel() and "Da disattivare in Studio" in chat_panel(),
+        "default chat warning stays visible even when broadcast is ready")
+html=submit(owner,"/youtube.php","chat_template",expected=200,id=template_id,expected_chat="unset",chat="1")
+require("Preferenza chat salvata per i nuovi eventi." in html and "Chat richiesta: No" in chat_panel(),
+        "editing model does not affect planned occurrence")
+submit(owner,"/youtube.php","chat_template",expected=200,id=template_id,expected_chat="1",chat="0")
+video=yt_fixture("broadcast",chat_id)
+csrf,_=owner.csrf("/youtube.php")
+chat_form={"csrf":csrf,"id":chat_id,"return":"youtube","expected_chat":"0","video":video}
+viewer_csrf,_=viewer.csrf()
+viewer.req("/youtube_chat.php",403,form={**chat_form,"csrf":viewer_csrf,"action":"confirm"})
+owner.req("/youtube_chat.php",403,form={**chat_form,"csrf":"bad","action":"confirm"})
+owner.req("/youtube_chat.php",303,form={**chat_form,"video":"wrong","action":"confirm"})
+require("Da disattivare in Studio" in chat_panel(),"stale video cannot confirm chat")
+owner.req("/youtube_chat.php",303,form={**chat_form,"action":"confirm"})
+require("Confermata dall’operatore" in chat_panel() and "Da disattivare in Studio" not in chat_panel(),
+        "manual confirmation clears warning only")
+owner.req("/youtube_chat.php",303,form={**chat_form,"action":"clear"})
+require("Da disattivare in Studio" in chat_panel(),"warning can be reopened")
+owner.req("/youtube_chat.php",303,form={**chat_form,"action":"preference","chat":"1"})
+require("Chat richiesta: Sì" in chat_panel() and "Da disattivare in Studio" not in chat_panel(),
+        "per-occurrence chat preference editable")
+owner.req("/youtube_chat.php",303,form={**chat_form,"expected_chat":"1","action":"preference","chat":"0"})
+require("Da disattivare in Studio" in chat_panel(),"restoring no-chat restores warning")
+sync.update(revision=authorized["revision"],day=authorized["day"],results=[])
+chat_sync=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+require(chat_sync["revision"]==authorized["revision"] and chat_sync["events"] is None,
+        "chat-only changes never revoke or republish executable plan")
 submit(owner,schedule_url,"cancel",agent=obs_info["agent_id"],id=pending["id"],revision=pending["revision"])
 print("PASS: YouTube gate and cancellation")
 
@@ -675,6 +708,10 @@ html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"],"p
 require("Chiave o profilo OBS non presenti" in html,"cross-regia OBS profile rejected")
 html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"],"playlist":"playlist_one"})
 require("Playlist non valida" in html,"cross-channel playlist rejected")
+html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"],"chat":"invalid"})
+require("Preferenza chat non valida" in html,"invalid chat preference rejected")
+html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"],"chat":"1","kids":"1"})
+require("destinati ai bambini" in html,"chat on rejected for made-for-kids content")
 html=owner.req("/youtube.php",200,form={**values,"catalog_token":two["token"]})
 require("Modello creato." in html,"current catalog token and matching options permit creation")
 print("PASS: YouTube model catalog authorization and stale selection regression")

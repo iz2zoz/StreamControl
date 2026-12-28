@@ -67,7 +67,11 @@ Check(holdCode=="accepted"&&hold.Override is {Mode:"hold"}&&hold.Reserved(e),"ho
 Check(ScheduleRules.Next(hold,e.StreamAt+60,true) is null,"held event does not auto-start");
 Check(!ScheduleRules.ManualOutputAllowed(hold,t-60,true),"normal output buttons cannot bypass hold");
 var nextEvent=e with{Id=new string('b',32),PrepareAt=e.CloseAt+60,StreamAt=e.CloseAt+540,StartAt=e.CloseAt+660,EndAt=e.CloseAt+4260,StopAt=e.CloseAt+4320,CloseAt=e.CloseAt+4440};
-Check(ScheduleRules.Next(hold with{Events=[e,nextEvent]},nextEvent.PrepareAt,true) is {SkipCode:"conflict"},"held reservation blocks conflicting occurrence");
+// This next occurrence is later than the initial lease; simulate a renewed sync
+// to isolate the reservation rule from the independently tested lease rule.
+var overlapState=hold with{Events=[e,nextEvent],LastSync=nextEvent.PrepareAt-60,LeaseUntil=nextEvent.PrepareAt+3600};
+Check(ScheduleRules.Next(overlapState,nextEvent.PrepareAt,true) is {SkipCode:"conflict"},"held reservation blocks conflicting occurrence");
+Check(ScheduleRules.Next(hold with{Events=[e,nextEvent]},nextEvent.PrepareAt,true) is {SkipCode:"lease"},"expired lease independently blocks conflicting occurrence");
 var (startEarly,startCode)=OverrideRules.Apply(state,e,"start_now",0,t-60,true);
 Check(startCode=="accepted"&&ScheduleRules.Next(startEarly,t-60,true) is {Phase:"prepare",OverrideTiming:true,SkipCode:null},"early start prepares owned OBS");
 var earlyPrepared=startEarly.Put(new(e.Id,e.Revision,"prepare","ok","verified",t-59,proof));

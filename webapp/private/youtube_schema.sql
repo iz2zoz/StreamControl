@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS sc_yt_templates (
  description TEXT NOT NULL,
  privacy VARCHAR(12) CHARACTER SET ascii NOT NULL,
  made_for_kids TINYINT NOT NULL,
+ chat_enabled TINYINT NULL DEFAULT NULL,
  dvr TINYINT NOT NULL,
  replay_unlisted TINYINT NOT NULL DEFAULT 0,
  playlist_id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL,
@@ -46,6 +47,8 @@ CREATE TABLE IF NOT EXISTS sc_yt_jobs (
  message VARCHAR(250) NOT NULL DEFAULT '',
  updated_at DATETIME NOT NULL,
  replay_done TINYINT NOT NULL DEFAULT 0,
+ chat_enabled TINYINT NULL DEFAULT NULL,
+ chat_confirmed_at DATETIME NULL,
  INDEX(status,updated_at),
  FOREIGN KEY(event_id) REFERENCES sc_schedule_events(id),
  FOREIGN KEY(template_id) REFERENCES sc_yt_templates(id)

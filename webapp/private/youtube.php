@@ -9,8 +9,20 @@ function ensureYoutubeSchema(): void {
     global $db;
     ensureScheduleSchema();
     $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_yt_settings','sc_yt_channels','sc_yt_templates','sc_yt_jobs')")->fetchColumn();
-    if($n===4)return;
-    foreach(explode(';',(string)file_get_contents(__DIR__.'/youtube_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
+    if($n!==4)foreach(explode(';',(string)file_get_contents(__DIR__.'/youtube_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
+    // Existing models/events remain "not specified" (NULL). New jobs copy
+    // the chosen preference; the upgrade never changes an armed broadcast.
+    $count=static fn()=>(int)q("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND ((table_name='sc_yt_templates' AND column_name='chat_enabled') OR (table_name='sc_yt_jobs' AND column_name IN ('chat_enabled','chat_confirmed_at')))")->fetchColumn();
+    if($count()===3)return;
+    global $cfg;
+    $lock='sc_yt_chat_schema_'.substr(hash('sha256',$cfg['db_name']),0,32);
+    if(!(int)q('SELECT GET_LOCK(?,5)',[$lock])->fetchColumn())throw new DomainException('Aggiornamento schema YouTube in corso. Riprova.');
+    try{
+        foreach([['sc_yt_templates','chat_enabled','TINYINT NULL DEFAULT NULL'],['sc_yt_jobs','chat_enabled','TINYINT NULL DEFAULT NULL'],['sc_yt_jobs','chat_confirmed_at','DATETIME NULL']] as [$table,$column,$definition]){
+            if(!(int)q('SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?',[$table,$column])->fetchColumn())
+                $db->exec("ALTER TABLE $table ADD COLUMN $column $definition");
+        }
+    }finally{q('SELECT RELEASE_LOCK(?)',[$lock]);}
 }
 function ytLockName(): string {global $cfg;return 'sc_yt_'.substr(hash('sha256',$cfg['db_name']),0,40);}
 function ytLock(): void {if(!(int)q('SELECT GET_LOCK(?,2)',[ytLockName()])->fetchColumn())throw new DomainException('Sincronizzazione YouTube in corso. Riprova tra poco.');}
@@ -99,7 +111,7 @@ function ytInventory(string $channel): array {
 }
 function ytInventoryStored(array $c): array {return json_decode((string)($c['inventory']??''),true)?:['streams'=>[],'playlists'=>[]];}
 function ytTemplate(string $id): ?array {return scheduleId($id)?(q('SELECT * FROM sc_yt_templates WHERE id=?',[$id])->fetch()?:null):null;}
-function ytTemplateOptions(string $agent): array {return q('SELECT t.id,t.label,t.default_title,t.profile_name,c.title AS channel_title FROM sc_yt_templates t JOIN sc_yt_channels c ON c.id=t.channel_id WHERE t.agent_id=? AND t.archived=0 ORDER BY t.label',[$agent])->fetchAll();}
+function ytTemplateOptions(string $agent): array {return q('SELECT t.id,t.label,t.default_title,t.profile_name,t.chat_enabled,c.title AS channel_title FROM sc_yt_templates t JOIN sc_yt_channels c ON c.id=t.channel_id WHERE t.agent_id=? AND t.archived=0 ORDER BY t.label',[$agent])->fetchAll();}
 function ytThumb(array $f): array {
     if(($f['error']??UPLOAD_ERR_NO_FILE)===UPLOAD_ERR_NO_FILE)return [null,null];
     if(($f['error']??-1)!==UPLOAD_ERR_OK||!is_uploaded_file((string)($f['tmp_name']??''))||($f['size']??0)>2*1024*1024)throw new DomainException('Miniatura: JPG/PNG, massimo 2 MiB.');
@@ -112,6 +124,20 @@ function ytBroadcastBody(array $event,array $t): array {
         'scheduledStartTime'=>gmdate('Y-m-d\TH:i:s\Z',(int)$event['start_at']),'scheduledEndTime'=>gmdate('Y-m-d\TH:i:s\Z',(int)$event['end_at'])],
         'status'=>['privacyStatus'=>$t['privacy'],'selfDeclaredMadeForKids'=>(bool)$t['made_for_kids']],
         'contentDetails'=>['enableAutoStart'=>true,'enableAutoStop'=>true,'enableDvr'=>(bool)$t['dvr'],'monitorStream'=>['enableMonitorStream'=>false]]];
+}
+// This is an operator preference, NOT a writable Google API property.
+function ytChatChoice($value): int {
+    if(!in_array($value,['0','1',0,1],true))throw new DomainException('Preferenza chat non valida.');
+    return (int)$value;
+}
+function ytChatDefault(array $template): int {return ytChatChoice($template['chat_enabled']??0);}
+function ytChatValidate(int $choice,array $template): void {
+    if($choice===1&&!empty($template['made_for_kids']))throw new DomainException('YouTube disattiva la chat per i contenuti destinati ai bambini. Seleziona Chat: No.');
+}
+function ytChatLabel($choice): string {return $choice===null?'Non impostata':((int)$choice===0?'No':'Sì');}
+function ytChatWarning(array $job): bool {return ($job['chat_enabled']??null)!==null&&(int)$job['chat_enabled']===0&&empty($job['chat_confirmed_at']);}
+function ytCreateJob(string $id,array $template): void {
+    q('INSERT INTO sc_yt_jobs(event_id,template_id,chat_enabled,updated_at) VALUES(?,?,?,UTC_TIMESTAMP())',[$id,$template['id'],ytChatDefault($template)]);
 }
 function ytJob(string $id): ?array {return q('SELECT * FROM sc_yt_jobs WHERE event_id=?',[$id])->fetch()?:null;}
 function ytCheckSlot(array $t,array $times,string $except=''): void {
@@ -196,7 +222,7 @@ function ytProcessOne(?string $onlyEvent=null): string {
             $r=ytApi($token,'liveBroadcasts',['part'=>'snippet,status,contentDetails'],'POST',$body);
             $video=$r['id']??null;
             if(!ytId($video,64))throw new YtHttpError(0,'missing_id');
-            q('UPDATE sc_yt_jobs SET broadcast_id=? WHERE event_id=?',[$video,$id]);$inserting=false;
+            q('UPDATE sc_yt_jobs SET broadcast_id=?,chat_confirmed_at=NULL WHERE event_id=?',[$video,$id]);$inserting=false;
         }else{
             $r=ytRemote($token,$video);
             if(!$r||!in_array(ytLifecycle($r),['created','ready'],true)||($r['snippet']['channelId']??'')!==$t['channel_id'])throw new DomainException('Broadcast non modificabile: controlla YouTube Studio.');

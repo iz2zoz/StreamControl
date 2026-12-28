@@ -1,10 +1,10 @@
-# StreamControl — 0.7.0 alpha (agent 0.7.0)
+# StreamControl — 0.7.1 alpha (agent 0.7.1)
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.7.0
+## Cosa c'è nella versione 0.7.1
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Personalizzazione grafica tramite immagini locali opzionali, varianti verticali e custom.css persistente.
@@ -47,12 +47,17 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 **Non ancora presente:** controllo delle sorgenti annidate e mixer audio, T-bar e gestione avanzata delle transizioni, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 avvisi automatici, aggiornamento remoto agent, permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.7.0 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.7.1 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 - Override di singola occorrenza (locale e remoto): start anticipato, sospensione e ripresa, prolungamento temporaneo/indeterminato e stop anticipato con proprietà verificata, cache durabile e conferma della regia.
 
+- Preferenza chat YouTube Sì/No (default No), avviso non bloccante e conferma manuale in Studio per ciascun evento; non è un comando API.
+- Correzione del test Windows per la riserva dello scheduler in presenza di una cache scaduta.
+
 ## Aggiornamento
+
+[Guida aggiornamento 0.7.1 (chat YouTube, correzione CI)](docs/RELEASE_0.7.1.md).
 
 [Guida aggiornamento 0.7.0 (webapp e agent, override palinsesto)](docs/RELEASE_0.7.0.md).
 

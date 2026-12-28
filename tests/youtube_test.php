@@ -24,3 +24,12 @@ ytCheck($catalog['ready']&&$catalog['streams']===[['id'=>'key_test','title'=>'Ke
 $token=ytModelCatalogToken($catalog);
 ytCheck($token===ytModelCatalogToken($catalog)&&$token!==ytModelCatalogToken(array_replace($catalog,['channel'=>'UC_two']))&&$token!==ytModelCatalogToken(array_replace($catalog,['agent'=>str_repeat('b',32)]))&&$token!==ytModelCatalogToken(array_replace($catalog,['profiles'=>['Changed']])),'catalog token bound to both selectors and actual catalog');
 ytCheck(!ytModelCatalogData('UC_one',str_repeat('a',32),$inv,[])['ready'],'missing profiles block model creation');
+
+ytCheck(ytChatDefault([])===0&&ytChatDefault(['chat_enabled'=>null])===0&&ytChatDefault(['chat_enabled'=>'1'])===1,'new occurrence defaults to chat off; explicit preference respected');
+ytCheck(ytChatWarning(['chat_enabled'=>0])&&!ytChatWarning(['chat_enabled'=>1])&&!ytChatWarning(['chat_enabled'=>null])&&!ytChatWarning(['chat_enabled'=>'0','chat_confirmed_at'=>'2026-01-01 10:00:00']),'chat warning is advisory, legacy unspecified and manual confirmation distinct');
+try{ytChatChoice('unexpected');throw new RuntimeException('invalid chat accepted');}catch(DomainException){}
+try{ytChatValidate(1,['made_for_kids'=>1]);throw new RuntimeException('kids chat accepted');}catch(DomainException){}
+ytChatValidate(0,['made_for_kids'=>1]);ytChatValidate(1,['made_for_kids'=>0]);
+$event=['title'=>'Messa','start_at'=>1800000000,'end_at'=>1800003600];
+$template=['description'=>'Descrizione','privacy'=>'private','made_for_kids'=>0,'dvr'=>1];
+ytCheck(ytBroadcastBody($event,$template+['chat_enabled'=>0])===$body&&ytBroadcastBody($event,$template+['chat_enabled'=>1])===$body,'chat preference never adds unsupported Google API fields');

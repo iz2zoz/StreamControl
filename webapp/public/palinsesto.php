@@ -7,8 +7,9 @@ require dirname(__DIR__).'/private/multiview.php';
 require dirname(__DIR__).'/private/schedule.php';
 require dirname(__DIR__).'/private/view.php';
 require dirname(__DIR__).'/private/youtube.php';
+require dirname(__DIR__).'/private/youtube_chat_view.php';
 requireAccountsSchema();sessionInit();$user=requireUser();ensureObsSchema();ensureYoutubeSchema();
-$zone=new DateTimeZone($cfg['timezone']);$now=time();$error='';$notice=(string)($_SESSION['schedule_notice']??'');unset($_SESSION['schedule_notice']);
+$zone=new DateTimeZone($cfg['timezone']);$now=time();$error=(string)($_SESSION['schedule_error']??'');$notice=(string)($_SESSION['schedule_notice']??'');unset($_SESSION['schedule_notice'],$_SESSION['schedule_error']);
 $agents=q('SELECT a.id,a.label,a.hostname,a.last_seen,s.revision,s.ack_revision,s.synced_at,s.enabled FROM sc_agents a LEFT JOIN sc_schedule_state s ON s.agent_id=a.id WHERE a.revoked_at IS NULL ORDER BY a.label,a.id')->fetchAll();
 $byId=array_column($agents,null,'id');
 $selected=$_GET['regia']??'all';if(!is_string($selected)||($selected!=='all'&&!isset($byId[$selected])))$selected='all';
@@ -101,11 +102,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                 if($action==='edit'){
                     q('UPDATE sc_schedule_events SET title=?,profile_name=?,collection_name=?,start_at=?,end_at=?,prepare_at=?,stream_at=?,stop_at=?,close_at=?,close_obs=?,revision=revision+1,modified_at=UTC_TIMESTAMP() WHERE id=?',array_merge($params,[$id]));
                     if($job)ytQueueEdit($id);
-                    elseif($template)q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$id,$template['id']]);
+                    elseif($template)ytCreateJob($id,$template);
                 }else{
                     $eventId=randomToken(16);
                     q('INSERT INTO sc_schedule_events(id,agent_id,series_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,close_obs,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',array_merge([$eventId,$agent,$series],$params));
-                    if($template)q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$eventId,$template['id']]);
+                    if($template)ytCreateJob($eventId,$template);
                 }
             }
             scheduleBump($agent);audit('user:'.$user['id'],'schedule.'.$action,$id!==''?$id:($series??$agent));
@@ -129,7 +130,7 @@ $results=[];$ytRows=[];$overrides=[];
 foreach(q("SELECT agent_id,current_json FROM sc_override_state WHERE current_json IS NOT NULL")->fetchAll() as $o)if($active=overrideDecode($o['current_json']))$overrides[$active['event_id']]=$active;
 if($rows){
     $ids=array_column($rows,'id');
-    $ytRows=array_column(q('SELECT j.event_id,j.status,j.broadcast_id,j.message,j.remote_status,j.remote_checked_at,t.label,t.privacy FROM sc_yt_jobs j JOIN sc_yt_templates t ON t.id=j.template_id WHERE j.event_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll(),null,'event_id');
+    $ytRows=array_column(q('SELECT j.event_id,j.status,j.broadcast_id,j.message,j.remote_status,j.remote_checked_at,j.chat_enabled,j.chat_confirmed_at,t.label,t.privacy,t.made_for_kids FROM sc_yt_jobs j JOIN sc_yt_templates t ON t.id=j.template_id WHERE j.event_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll(),null,'event_id');
     foreach(q('SELECT * FROM sc_schedule_results WHERE event_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $r)
         $results[$r['event_id']][$r['revision']][$r['phase']]=$r;
 }
@@ -161,7 +162,7 @@ pageStart('Palinsesto',true);
 <form method="post" class="schedule-form"><?= csrfField() ?><input type="hidden" name="action" value="<?= $edit?'edit':'create' ?>"><input type="hidden" name="agent" value="<?= e($selected) ?>">
 <?php if($edit): ?><input type="hidden" name="id" value="<?= e($edit['id']) ?>"><input type="hidden" name="revision" value="<?= e($edit['revision']) ?>"><?php endif; ?>
 <?php if(!$editTemplate): ?>
-<label class="schedule-wide">Modello YouTube<select name="youtube_template" id="youtube-template"><option value="">Solo OBS (nessuna diretta YouTube)</option><?php foreach($ytOptions as $t): ?><option value="<?= e($t['id']) ?>" data-profile="<?= e($t['profile_name']) ?>" data-title="<?= e($t['default_title']) ?>" <?= $formValue('youtube_template','')===$t['id']?'selected':'' ?>><?= e($t['label'].' · '.$t['channel_title'].' · '.$t['profile_name']) ?></option><?php endforeach; ?></select></label>
+<label class="schedule-wide">Modello YouTube<select name="youtube_template" id="youtube-template"><option value="">Solo OBS (nessuna diretta YouTube)</option><?php foreach($ytOptions as $t): ?><option value="<?= e($t['id']) ?>" data-profile="<?= e($t['profile_name']) ?>" data-title="<?= e($t['default_title']) ?>" <?= $formValue('youtube_template','')===$t['id']?'selected':'' ?>><?= e($t['label'].' · '.$t['channel_title'].' · '.$t['profile_name'].' · Chat: '.ytChatLabel(ytChatDefault($t))) ?></option><?php endforeach; ?></select></label>
 <?php elseif($editTemplate): ?><p class="hint schedule-wide">Modello YouTube: <?= e($editTemplate['label']) ?> · Il broadcast verrà aggiornato dal worker.</p><?php endif; ?>
 <label class="schedule-wide">Titolo<input name="title" id="schedule-title" maxlength="200" value="<?= e($formValue('title',$edit['title']??'')) ?>" required></label>
 <label>Inizio evento<input name="start" type="datetime-local" value="<?= e($formValue('start',$edit?scheduleDate((int)$edit['start_at'],'Y-m-d\TH:i'):scheduleDate(time()+3600,'Y-m-d\TH:i'))) ?>" required></label>
@@ -197,6 +198,7 @@ $canEdit=canManageRegies($user)&&!$activeOverride&&!$r['canceled']&&(int)$r['pre
 <?php $watch='https://www.youtube.com/watch?v='.$yj['broadcast_id']; ?>
 <div class="yt-share"><label>Link YouTube <span class="muted">(<?= e(['private'=>'privata, accesso limitato','unlisted'=>'non in elenco','public'=>'pubblica'][$yj['privacy']]??$yj['privacy']) ?>)</span><input readonly value="<?= e($watch) ?>"></label><button class="secondary" type="button" data-copy-link="<?= e($watch) ?>">Copia link</button><a class="button secondary" href="<?= e($watch) ?>" target="_blank" rel="noopener noreferrer">Apri</a></div>
 <?php elseif($yj['broadcast_id']&&!$r['canceled']): ?><p class="hint">Link esistente: completa o verifica la sincronizzazione prima di diffonderlo.</p><?php endif; ?>
+<?php ytChatPanel($yj+['canceled'=>$r['canceled']],$user,'schedule'); ?>
 <?php if($canEdit&&$r['series_id']===null&&$yj['status']==='queued'): ?><form method="post" class="schedule-actions"><?= csrfField() ?><input type="hidden" name="agent" value="<?= e($r['agent_id']) ?>"><input type="hidden" name="id" value="<?= e($r['id']) ?>"><input type="hidden" name="revision" value="<?= e($r['revision']) ?>"><button name="action" value="yt_link">Crea / aggiorna link ora</button></form><?php endif; ?>
 <?php endif; ?>
 <div class="schedule-phases"><?php foreach(['prepare'=>'prepare_at','start'=>'stream_at','stop'=>'stop_at','close'=>'close_at'] as $phase=>$key):

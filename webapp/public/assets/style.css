@@ -176,3 +176,13 @@ form.switch-select-regie:not(.inline):not(.logout)>button:not(.ghost){width:auto
 .override-extend{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
 .override-extend label{flex:1;min-width:min(100%,180px)}
 @media(max-width:600px){.override-grid{grid-template-columns:1fr 1fr}.override-grid button{white-space:normal}.override-extend button{width:100%}}
+
+.yt-chat-panel{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:8px;display:grid;gap:8px}
+.yt-chat-panel p{margin:0}
+.yt-chat-panel .section-head{flex-wrap:wrap}
+.yt-chat-panel details summary{cursor:pointer;color:var(--muted,#aab9c5)}
+.yt-chat-panel details form{margin-top:8px}
+.yt-chat-actions{align-items:end;flex-wrap:wrap;gap:8px}
+.yt-chat-actions form,.yt-chat-actions label{margin:0}
+.yt-chat-panel .section-head{margin-bottom:0}
+@media(max-width:600px){.yt-chat-actions>*{flex:1 1 100%}.yt-chat-actions button{width:100%;white-space:normal}}

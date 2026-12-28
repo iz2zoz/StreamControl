@@ -82,6 +82,19 @@ $times=scheduleTimes(time()+7200,60,10,1,1,2);
 q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
    array_merge([$eid,$aid,'Messa','HD','Messa'],array_values($times)));
 q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$eid,$tid]);
+// Simulate the previous 0.7.0 schema with existing records before migration.
+q('ALTER TABLE sc_yt_jobs DROP COLUMN chat_confirmed_at, DROP COLUMN chat_enabled');
+q('ALTER TABLE sc_yt_templates DROP COLUMN chat_enabled');
+ensureYoutubeSchema();ensureYoutubeSchema();
+if(ytTemplate($tid)['chat_enabled']!==null||ytJob($eid)['chat_enabled']!==null||
+    ytJob($eid)['chat_confirmed_at']!==null||ytJob($eid)['status']!=='queued')throw new RuntimeException('Legacy YouTube model/job altered by chat migration');
+// Exercise the same creation helper used by events and series.
+q('DELETE FROM sc_yt_jobs WHERE event_id=?',[$eid]);
+ytCreateJob($eid,ytTemplate($tid));
+if((int)ytJob($eid)['chat_enabled']!==0||!ytChatWarning(ytJob($eid)))throw new RuntimeException('Default no-chat preference not stored');
+q('UPDATE sc_yt_templates SET chat_enabled=1 WHERE id=?',[$tid]);
+if((int)ytJob($eid)['chat_enabled']!==0||ytChatDefault(ytTemplate($tid))!==1)throw new RuntimeException('Model change altered existing chat preference');
+echo "PASS: additive YouTube chat migration, default no and immutable occurrence preference\n";
 define('SC_YOUTUBE_TEST',true);
 $remote=null;$insertions=0;$failInsert=false;$occupied=false;
 $GLOBALS['scYoutubeTestTransport']=static function(string $url,string $method,array $headers,?string $body)use(&$remote,&$insertions,&$failInsert,&$occupied):array{
@@ -112,7 +125,8 @@ $occupied=true;ytRun();
 if(ytJob($eid)['status']!=='staged'||isset($remote['contentDetails']['boundStreamId']))throw new RuntimeException('Occupied key armed');
 $occupied=false;q('UPDATE sc_yt_jobs SET updated_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 MINUTE) WHERE event_id=?',[$eid]);ytRun();
 if(ytJob($eid)['status']!=='ready'||$insertions!==1||$remote['contentDetails']['boundStreamId']!=='stream_fixture'||(int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fetchColumn()!==3)throw new RuntimeException('Broadcast not armed or schedule not bumped');
-echo "PASS: YouTube staging, occupied key guard, verified bind, schedule revision\n";
+if(!ytChatWarning(ytJob($eid))||ytJob($eid)['chat_confirmed_at']!==null)throw new RuntimeException('Chat warning incorrectly cleared when arming');
+echo "PASS: YouTube staging, occupied key guard, verified bind and schedule revision even with unconfirmed chat warning\n";
 $other=randomToken(16);$times=scheduleTimes(time()+14400,60,10,1,1,2);
 q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
     array_merge([$other,$aid,'Messa 2','HD','Messa'],array_values($times)));

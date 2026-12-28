@@ -28,4 +28,8 @@ if($argv[1]==='template'){
     $r=q('SELECT agent_id FROM sc_schedule_events WHERE id=?',[$id])->fetch();
     if(!$r)exit(1);
     ytReady($id,$r['agent_id'],'ready');
+}elseif($argv[1]==='broadcast'){
+    $id=$argv[2];if(!scheduleId($id))exit(1);
+    $video='fixture_chat_'.$id;
+    q('UPDATE sc_yt_jobs SET broadcast_id=? WHERE event_id=?',[$video,$id]);echo $video;
 }else exit(1);
