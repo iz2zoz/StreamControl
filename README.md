@@ -1,10 +1,10 @@
-# StreamControl — 0.2.2 alpha
+# StreamControl — 0.3.0 alpha
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e non usa ancora le API YouTube.
 
-## Cosa c'è nella versione 0.2.2
+## Cosa c'è nella versione 0.3.0
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Installazione web guidata protetta da prova FTP, chiavi casuali server-side e QR MFA locale; login
@@ -20,22 +20,25 @@ rimane separato; questa release non dipende da WordPress e non usa ancora le API
   e traffico misurato della scheda di rete sul riepilogo e dettaglio regia.
 - Catalogo di profili e raccolte memorizzato su disco e nel database anche a OBS chiuso.
 - Multiview Program/Preview su richiesta (JPEG, 320 px, circa 4 s, consenso locale).
-- Agent con schede Controllo OBS e Setup e menu a tendina ad alto contrasto.
+- Agent con schede Controllo OBS, Setup e Palinsesto.
+- Scheduler OBS con agenda unificata, eventi singoli e ricorrenti, profili e raccolte,
+  offset tecnici, rilevamento conflitti, revisione e conferma di sincronizzazione.
+- Cache SQLite transazionale e timer locale; nuovi avvii offline entro 24 ore
+  dal sync, esiti durabili, pausa e passaggio manuale.
 - Agent WPF Windows 64 bit: HTTPS outbound, credenziali protette con DPAPI CurrentUser,
   heartbeat ogni 10 secondi con telemetria o controllo remoto (altrimenti 30) e retry progressivo se manca la rete.
 - Icona Windows, tray, opzioni per avvio automatico al login e background.
 - Ricette di compilazione .NET 10 e installer Inno Setup; GitHub Actions per
   test, pacchetto webapp, build Windows portabile e installer.
 
-**Non ancora presente:** scheduling, palinsesto
-locale SQLite, YouTube OAuth, miniature degli eventi YouTube, multi-organizzazione e permessi per singola regia, passkey,
+**Non ancora presente:** YouTube OAuth, integrazione automatica degli eventi YouTube, trigger ASS, switching remoto, miniature degli eventi YouTube, multi-organizzazione e permessi per singola regia, passkey,
 invio email automatico, servizio Windows a utente disconnesso,
 internazionalizzazione completa. Queste funzionalità appartengono alle milestone
-successive; la 0.2 può avviare e fermare l'encoder OBS ma non gestisce gli eventi YouTube.
+successive; la 0.3 può programmare l’avvio e lo stop dell’encoder OBS ma non gestisce gli eventi YouTube.
 
 ## Aggiornamento
 
-[Guida per aggiornare alla 0.2.2 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.2.2.md).
+[Guida per aggiornare alla 0.3.0 preservando configurazioni e associazioni](docs/AGGIORNAMENTO_0.3.0.md).
 [Guida profili e telemetria](docs/TELEMETRIA_OBS.md).
 [Guida al controllo OBS](docs/GESTIONE_OBS.md).
 [Guida alla gestione utenti](docs/GESTIONE_UTENTI.md).

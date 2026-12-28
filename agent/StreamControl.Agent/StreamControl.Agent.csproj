@@ -9,13 +9,14 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>StreamControl.Agent</AssemblyName>
     <RootNamespace>StreamControl.Agent</RootNamespace>
-    <Version>0.2.2</Version>
+    <Version>0.3.0</Version>
     <PublishTrimmed>false</PublishTrimmed>
     <Company>IZ2ZOZ</Company>
     <Product>StreamControl Agent</Product>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\StreamControl.ico" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>
 </Project>

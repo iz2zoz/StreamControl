@@ -363,3 +363,44 @@ obs_agent.req("/api.php?action=heartbeat",200,body=heartbeat,token=obs_info["tok
 wall=json.loads(viewer.req("/multiview_data.php",200,form={"csrf":vc}))
 require(next(a for a in wall["regies"] if a["id"]==obs_info["agent_id"])["frame"] is None,"disabled consent clears frames")
 require(not json.loads(obs_agent.req("/api.php?action=multiview",200,body=upload,token=obs_info["token"]))["active"],"disabled agent cannot upload")
+
+# 0.3.0: persisted schedule, recurrence, conflict, scope, revision and outbox.
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+rome=ZoneInfo("Europe/Rome")
+local_start=datetime.now(rome).replace(hour=18,minute=0,second=0,microsecond=0)+timedelta(days=1)
+schedule_url="/palinsesto.php?regia="+obs_info["agent_id"]+"&from="+local_start.strftime("%Y-%m-%d")
+params={"agent":obs_info["agent_id"],"title":"Messa <test>","profile":"Offline <profile>","collection":"Messa",
+        "start":local_start.strftime("%Y-%m-%dT%H:%M"),"duration":"60","prep":"10","lead":"1","tail":"1","close":"2",
+        "close_obs":"1","repeat":"daily","until":(local_start+timedelta(days=2)).strftime("%Y-%m-%d")}
+viewer.req(schedule_url,200)
+submit(viewer,schedule_url,"create",expected=403,**params)
+submit(owner,schedule_url,"create",**params)
+html=owner.req(schedule_url,200)
+require("Messa &lt;test&gt;" in html and "Programmato" in html,"scheduler UI escapes title and shows events")
+html=submit(owner,schedule_url,"create",expected=200,**params)
+require("Sovrapposizione" in html,"technical reservation conflict rejected")
+sync={"agent_id":obs_info["agent_id"],"revision":-1,"day":0,"enabled":False,"results":[]}
+obs_agent.req("/schedule_api.php",401,body=sync)
+other_agent.req("/schedule_api.php",401,body=sync,token=other_info["token"])
+snap=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+require(len(snap["events"])==3 and snap["lease_until"]-snap["server_at"]==86400,"recurrences and offline lease")
+event=snap["events"][0]
+require(event["stream_at"]==event["start_at"]-60 and event["stop_at"]==event["end_at"]+60 and event["profile"]=="Offline <profile>","resolved event phases and cached OBS catalog")
+sync.update(revision=snap["revision"],day=snap["day"],enabled=True)
+ack=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+require(ack["events"] is None,"unchanged revision does not resend snapshot")
+require("Palinsesto confermato" in owner.req(schedule_url,200),"acknowledged schedule shown")
+out={"event_id":event["id"],"revision":event["revision"],"phase":"prepare","outcome":"skipped","code":"manual","at":int(time.time())}
+foreign={**sync,"agent_id":other_info["agent_id"],"revision":-1,"day":0,"results":[out]}
+require(json.loads(other_agent.req("/schedule_api.php",200,body=foreign,token=other_info["token"]))["accepted"]==[],"result scoped to assigned agent")
+sync["results"]=[out]
+first=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+second=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+require(first["accepted"]==second["accepted"]==[event["id"]+":1:prepare"],"idempotent durable action result")
+submit(owner,schedule_url,"cancel",agent=obs_info["agent_id"],id=event["id"],revision=event["revision"])
+sync["results"]=[]
+new=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+require(new["revision"]>snap["revision"] and next(x for x in new["events"] if x["id"]==event["id"])["canceled"],"explicit cancellation and revision")
+require("Esiti della revisione precedente" in owner.req(schedule_url,200),"old offline outcome remains visible")
+print("PASS: scheduler integration")

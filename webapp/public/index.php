@@ -4,6 +4,7 @@ require dirname(__DIR__) . '/private/bootstrap.php';
 require dirname(__DIR__) . '/private/view.php';
 require dirname(__DIR__) . '/private/accounts.php';
 require dirname(__DIR__).'/private/obs.php';
+require dirname(__DIR__).'/private/schedule.php';
 requireAccountsSchema();ensureObsSchema();
 sessionInit($_SERVER['REQUEST_METHOD'] !== 'GET' || ($_GET['poll'] ?? '') !== '1');
 $error = '';
@@ -115,6 +116,10 @@ if ($view === 'audit'): ?>
 <?php foreach(q('SELECT * FROM sc_audit ORDER BY id DESC LIMIT 100')->fetchAll() as $item): ?><tr><td><?= e(localDate($item['created_at'])) ?></td><td><?= e($item['actor']) ?></td><td><?= e($item['action']) ?></td><td class="mono"><?= e($item['subject']) ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
 <?php else:
+ensureScheduleSchema();
+$nextEvents=[];
+foreach(q('SELECT id,agent_id,title,start_at,prepare_at FROM sc_schedule_events WHERE canceled=0 AND close_at>=? ORDER BY prepare_at,id',[time()])->fetchAll() as $ev)
+    if(!isset($nextEvents[$ev['agent_id']]))$nextEvents[$ev['agent_id']]=$ev;
 $agents = q('SELECT a.id,a.label,a.hostname,a.agent_version,a.last_seen,a.revoked_at,s.state AS obs_state,s.updated_at AS obs_updated_at,d.payload AS obs_payload,d.updated_at AS details_updated_at FROM sc_agents a LEFT JOIN sc_obs_status s ON s.agent_id=a.id LEFT JOIN sc_obs_details d ON d.agent_id=a.id ORDER BY a.revoked_at IS NOT NULL,a.label,a.id')->fetchAll();
 
 $labels = ['online'=>'Online','stale'=>'Ritardo','offline'=>'Offline','waiting'=>'Attesa','revoked'=>'Revocata'];
@@ -135,7 +140,8 @@ foreach($agents as &$agent) { $agent['status'] = statusOf($agent['last_seen'],$a
 $obsRecent=!$a['revoked_at']&&$a['obs_updated_at']&&strtotime($a['obs_updated_at'].' UTC')>=time()-35;
 $d=$obsRecent?obsDecodeDetails(['payload'=>$a['obs_payload'],'updated_at'=>$a['details_updated_at']]):null;
 $health=obsHealth($obsRecent?$a['obs_state']:'unknown',$d);
-?><tr><td><strong><?= e($a['label']) ?></strong><small><?= e($a['hostname']) ?></small></td>
+?><tr><td><strong><?= e($a['label']) ?></strong><small><?= e($a['hostname']) ?></small>
+<?php if(!$a['revoked_at']&&isset($nextEvents[$a['id']])): $next=$nextEvents[$a['id']]; ?><small><a href="palinsesto.php?regia=<?= e($a['id']) ?>&amp;from=<?= e(scheduleDate((int)$next['start_at'],'Y-m-d')) ?>"><?= e($next['title']) ?> · <?= e(scheduleDate((int)$next['start_at'])) ?></a></small><?php endif; ?></td>
 <td><span class="badge <?= e($a['status']) ?>"><?= e($labels[$a['status']]) ?></span></td><td><a href="obs.php?agent=<?= e($a['id']) ?>"><?= $obsRecent?e(OBS_STATES[$a['obs_state']]??'Sconosciuto'):'Non verificato' ?></a>
 <?php if($d&&$d['profile']!==null): ?><small><?= e($d['profile']) ?></small><?php endif; ?>
 <?php if($obsRecent&&$a['obs_state']==='streaming'): ?><small><span class="badge <?= e($health[1]) ?>"><?= e($health[0]) ?></span> <?= e(obsRate($d,'stream_kbps')) ?></small><?php endif; ?></td>

@@ -29,14 +29,14 @@ internal sealed class ApiException(string message, HttpStatusCode status) : Exce
 }
 internal sealed class AgentApi : IDisposable
 {
-    public const string Version = "0.2.2";
+    public const string Version = "0.3.0";
     private readonly HttpClient _client = new(new HttpClientHandler
     {
         AllowAutoRedirect = false,
         UseCookies = false
         // Validazione normale del certificato TLS di Windows; nessuna eccezione TLS.
     })
-    { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 64 * 1024 };
+    { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
 
     public static string NormalizeServer(string? value)
     {
@@ -80,6 +80,19 @@ internal sealed class AgentApi : IDisposable
         };
         request.Headers.Add("X-StreamControl-Token",credentials.Token);
         return await SendAsync<MultiviewReply>(request,ct);
+    }
+    public async Task<ScheduleReply> SyncScheduleAsync(Credentials credentials,ScheduleState state,CancellationToken ct)
+    {
+        var results=state.Journal.Where(r=>!r.Sent&&r.Outcome!="running").Take(96).Select(r=>new {
+            event_id=r.EventId,revision=r.Revision,phase=r.Phase,outcome=r.Outcome,code=r.Code,at=r.At
+        }).ToArray();
+        using var request=new HttpRequestMessage(HttpMethod.Post,new Uri(NormalizeServer(credentials.Server)+"/schedule_api.php")){
+            Content=JsonContent.Create(new {agent_id=credentials.AgentId,revision=state.Revision,day=state.Day,enabled=state.Enabled,results})
+        };
+        request.Headers.Add("X-StreamControl-Token",credentials.Token);
+        var reply=await SendAsync<ScheduleReply>(request,ct);
+        if(reply.AgentId!=credentials.AgentId)throw new InvalidDataException("Palinsesto di un'altra regia.");
+        return reply;
     }
     private async Task<T> SendAsync<T>(HttpRequestMessage request, CancellationToken ct) where T: class
     {

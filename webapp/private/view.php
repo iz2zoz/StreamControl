@@ -6,13 +6,13 @@ function pageStart(string $title, bool $auth = false): void { global $user; ?>
 <title><?= e($title) ?> · StreamControl</title><link rel="stylesheet" href="assets/style.css"></head>
 <body>
 <header class="topbar"><a href="index.php" class="brand"><span class="brandmark"><span></span></span>Stream<span>Control</span></a>
-<?php if ($auth): ?><nav><a href="index.php">Regie</a><a href="multiview.php">Multiview</a><?php if (in_array($user['role']??'',['admin','operator'],true)): ?><a href="pairings.php">Associa regia</a><?php endif; ?><?php if (($user['role'] ?? '')==='admin'): ?><a href="index.php?view=audit">Registro</a><a href="users.php">Utenti</a><?php endif; ?><a href="account.php">Il mio account</a></nav>
+<?php if ($auth): ?><nav><a href="index.php">Regie</a><a href="palinsesto.php">Palinsesto</a><a href="multiview.php">Multiview</a><?php if (in_array($user['role']??'',['admin','operator'],true)): ?><a href="pairings.php">Associa regia</a><?php endif; ?><?php if (($user['role'] ?? '')==='admin'): ?><a href="index.php?view=audit">Registro</a><a href="users.php">Utenti</a><?php endif; ?><a href="account.php">Il mio account</a></nav>
 <form method="post" action="index.php" class="logout"><?= csrfField() ?><input type="hidden" name="action" value="logout"><button class="ghost">Esci</button></form>
-<?php else: ?><span class="version">0.2.2 · Alpha</span><?php endif; ?></header>
+<?php else: ?><span class="version">0.3.0 · Alpha</span><?php endif; ?></header>
 <main class="shell<?= $auth ? '' : ' narrow' ?>">
 <?php }
 function pageEnd(): void { ?>
-</main><footer>StreamControl <span>0.2.2 · IZ2ZOZ</span></footer>
+</main><footer>StreamControl <span>0.3.0 · IZ2ZOZ</span></footer>
 <script src="assets/dashboard.js" defer></script></body></html><?php }
 function notice(string $message, string $kind = 'error'): void { if ($message !== ''): ?>
 <p class="notice <?= e($kind) ?>" role="status"><?= e($message) ?></p><?php endif; }

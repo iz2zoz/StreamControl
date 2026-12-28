@@ -48,3 +48,13 @@ catalogHeartbeat($aid,['state'=>'closed'],null,[]);
 ensureObsSchema();
 if((catalogForAgent($aid)['profiles']['names']??[])!==['HD'])throw new RuntimeException('Catalog lost during closed heartbeat/migration.');
 echo "PASS: additive 0.2.2 migration and persistent offline catalog\n";
+
+require __DIR__.'/../webapp/private/schedule.php';
+ensureScheduleSchema();ensureScheduleSchema();
+foreach(['sc_schedule_state','sc_schedule_events','sc_schedule_results'] as $table)
+    if((int)q("SELECT COUNT(*) FROM $table")->fetchColumn()!==0)throw new RuntimeException('Unexpected scheduler data.');
+scheduleBump($aid);scheduleBump($aid);
+if((int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fetchColumn()!==2||
+   (int)q('SELECT COUNT(*) FROM sc_obs_commands WHERE id=?',[$cid])->fetchColumn()!==1)
+    throw new RuntimeException('Schedule migration or revision failed.');
+echo "PASS: additive scheduler migration and per-agent revision\n";

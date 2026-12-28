@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.2.2 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.3.0 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -128,6 +128,41 @@
       </Expander>
     </Border>
     </StackPanel></ScrollViewer>
+   </TabItem>
+   <TabItem Header="Palinsesto">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+     <StackPanel Margin="24,18">
+      <Border BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource PanelBrush}" Padding="18" CornerRadius="12" Margin="0,0,0,14">
+       <StackPanel>
+        <TextBlock Text="Automazione locale" FontSize="20" FontWeight="SemiBold"/>
+        <TextBlock x:Name="ScheduleModeText" FontSize="14" Foreground="{StaticResource AccentBrush}" Margin="0,10,0,5"/>
+        <TextBlock x:Name="ScheduleSyncText" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,10"/>
+        <TextBlock x:Name="ScheduleNextText" FontWeight="SemiBold" Margin="0,0,0,12"/>
+        <WrapPanel>
+         <Button x:Name="ScheduleToggleButton" Click="ScheduleToggle_Click" Content="Abilita automazione" Margin="0,0,8,8"/>
+         <Button x:Name="ScheduleSyncButton" Click="ScheduleSync_Click" Content="Sincronizza palinsesto" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+         <Button x:Name="ScheduleManualButton" Click="ScheduleManual_Click" Content="Prendi controllo manuale" Background="#653442" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+        </WrapPanel>
+        <TextBlock Text="La pausa blocca nuovi avvii, ma termina le dirette già avviate dallo scheduler se verificabili. Il controllo manuale annulla anche le fasi residue." Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+       </StackPanel>
+      </Border>
+      <Border BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource PanelBrush}" Padding="18" CornerRadius="12">
+       <StackPanel>
+        <DockPanel Margin="0,0,0,12">
+         <ComboBox x:Name="ScheduleRangeBox" DockPanel.Dock="Right" Width="140" MinHeight="36" AutomationProperties.Name="Periodo palinsesto"/>
+         <TextBlock Text="Eventi di questa regia" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ListBox x:Name="ScheduleEventList" Background="#0F1B29" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource LineBrush}" MaxHeight="390" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="Padding" Value="7"/>
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="RowBorder" Background="#18283B" BorderBrush="#35465C" BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="RowBorder" Property="Background" Value="#2C5360"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+         </Style></ListBox.ItemContainerStyle>
+         <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Foreground="{StaticResource TextBrush}" Padding="6"/></DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+        <Button x:Name="ScheduleSkipButton" Click="ScheduleSkip_Click" Content="Salta evento selezionato" Background="#34465E" Foreground="{StaticResource TextBrush}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </ScrollViewer>
    </TabItem>
   </TabControl>
   <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{StaticResource LineBrush}" Padding="24,12">

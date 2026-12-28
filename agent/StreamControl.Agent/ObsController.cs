@@ -101,7 +101,7 @@ internal static partial class ObsController
             }catch{return new("unreachable",RemoteEnabled:settings.RemoteEnabled);}
         }
     }
-    internal static async Task<ObsOutcome> ExecuteAsync(ObsSettings s,string action,CancellationToken ct,string? target=null)
+    internal static async Task<ObsOutcome> ExecuteAsync(ObsSettings s,string action,CancellationToken ct,string? target=null,ProcessStamp? expectedProcess=null)
     {
         if(!KnownAction(action)||!s.IsConfigured||(ObsCatalog.IsSelection(action)?!ObsCatalog.ValidName(target):target is not null))return new("rejected","not_allowed");
         bool submitted=false;
@@ -109,6 +109,7 @@ internal static partial class ObsController
         var token=timeout.Token;
         try{
             using var process=Find(s);
+            if(expectedProcess is not null&&(process is null||!SameProcess(process,expectedProcess)))return new("rejected","changed");
             if(action=="open"){
                 if(process is not null)return new("success","already");
                 token.ThrowIfCancellationRequested();
@@ -126,7 +127,7 @@ internal static partial class ObsController
             var requestToken=requestTimeout.Token;
             using(var ws=await ObsProtocol.ConnectAsync(s.Port,s.Password,requestToken)){
                 var before=await ReadAsync(s,ws,requestToken);
-                if(process.HasExited)return new("rejected","changed");
+                if(process.HasExited||(expectedProcess is not null&&!SameProcess(process,expectedProcess)))return new("rejected","changed");
                 if(action=="close"){
                     if(before.State!="ready"||!before.SafeToClose||before.Recording)return new("rejected","not_allowed");
                     // Normal close only; no kill and no bypass of OBS output/dialog protection.

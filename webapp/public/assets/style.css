@@ -33,3 +33,23 @@
 .mv-scene{padding:8px 10px;font-size:.85rem;overflow-wrap:anywhere}
 .mv-time{font-size:.78rem;margin-top:12px}
 @media(max-width:480px){.mv-screens{grid-template-columns:1fr}}
+
+/* Palinsesto */
+.schedule-filters{display:grid;grid-template-columns: minmax(180px,2fr) minmax(145px,1fr) minmax(120px,1fr) auto;gap:12px;align-items:end}
+.schedule-filters label,.schedule-form label{margin:0}
+.schedule-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:end}
+.schedule-wide{grid-column:1/-1}
+.schedule-check{display:flex;align-items:center;gap:10px}
+.schedule-check input{width:auto;margin:0}
+.schedule-list{display:grid;gap:13px}
+.schedule-event{padding:15px;border:1px solid #35465c;border-radius:10px;background:#121e2c}
+.schedule-event .section-head h3{margin:0}
+.schedule-event .section-head p{margin:5px 0}
+.schedule-phases{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.schedule-phases>div{background:#0e1723;border-radius:7px;padding:10px;display:grid;align-content:start;justify-items:start;gap:5px;min-width:0}
+.schedule-phases small{color:#a4b3c5;overflow-wrap:anywhere}
+.schedule-actions,.schedule-actions form{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+@media(max-width:780px){.schedule-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.schedule-phases{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.schedule-form,.schedule-filters{grid-template-columns:1fr}}
+
+.schedule-weekdays{border:1px solid #35465c;border-radius:8px;display:flex;flex-wrap:wrap;gap:14px;padding:12px}.schedule-weekdays legend{font-size:.85rem;color:#a4b3c5}.schedule-weekdays label{margin:0}

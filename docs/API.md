@@ -88,3 +88,20 @@ con consenso locale e richiesta di visione recente.
 `POST multiview_data.php`: sessione autenticata e CSRF form, rinnova la
 richiesta di visione per 16 s, restituisce esclusivamente regie non revocate,
 con miniature recenti. Il polling non estende la durata della sessione.
+
+## Scheduler 0.3.0
+
+`POST schedule_api.php`: JSON via HTTPS, header X-StreamControl-Token.
+Corpo: agent_id, revision (-1 per bootstrap), day (giorno UTC numerico),
+enabled (consenso nuovi avvii), results (max 96 terminali: event_id, revision,
+phase prepare/start/stop/close, outcome ok/failed/skipped/uncertain, code
+allowlist, at epoch UTC). Nessun dettaglio credenziali OBS.
+Risposta: agent_id, revision, day, server_at, lease_until (server_at + 86400),
+events (null se revision e giorno coincidono; altrimenti array completo per
+la regia, con id/ revision / title / profile / collection / start_at / end_at /
+prepare_at / stream_at / stop_at / close_at / close_obs / canceled),
+accepted (chiavi evento:revisione:fase). Tutti gli orari sono epoch UTC.
+Il client applica snapshot e ack in una transazione SQLite e le revisioni
+confermate sono visibili al server al sync successivo. Lo stop di un evento
+già iniziato rimane vincolato alla revisione originale. Nessun comando
+arbitrario ricevuto attraverso questo endpoint.

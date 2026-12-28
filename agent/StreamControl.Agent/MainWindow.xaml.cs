@@ -43,6 +43,7 @@ public partial class MainWindow : Window
             _storeError = true;
             SetStatus("Credenziale illeggibile","Scollegare in locale e generare un nuovo codice. Revocare la vecchia regia dalla dashboard.","#493C23");
         }
+        InitializeScheduler();
         if (_credentials is not null)
         {
             ServerBox.Text = _credentials.Server;
@@ -54,7 +55,7 @@ public partial class MainWindow : Window
     }
     private void Window_Closed(object? sender, EventArgs e)
     {
-        _closed = true; _timer.Stop(); _obsTimer.Stop(); _multiviewTimer.Stop(); _stop.Cancel(); _api.Dispose();
+        _closed = true; _timer.Stop(); _obsTimer.Stop(); _multiviewTimer.Stop(); _scheduleTimer.Stop(); _scheduleSyncTimer.Stop(); _stop.Cancel(); _scheduleStore?.Dispose(); _api.Dispose();
         if (_tray is not null) { _tray.Visible = false; _tray.Dispose(); }
         _trayMenu?.Dispose(); _trayIcon?.Dispose();
     }
@@ -96,7 +97,7 @@ public partial class MainWindow : Window
             remotelyPaired = true;
             var credentials = new Credentials(server,result.AgentId,result.Token,result.Label);
             CredentialStore.Save(credentials);
-            _credentials = credentials; _blocked = false; _failures = 0; _obsResult=null; _detailsVersion=0;
+            _credentials = credentials; _blocked = false; _failures = 0; _obsResult=null; _detailsVersion=0; OpenScheduleStore(); _=SyncScheduleAsync();
             ServerBox.Text = server; LabelText.Text = "Regia: " + result.Label;
             MarkOnline(result.ServerUtc,result.Interval);
             _timer.Stop();_timer.Interval=TimeSpan.FromSeconds(1);_timer.Start();
@@ -127,7 +128,7 @@ public partial class MainWindow : Window
         }
         catch (ApiException ex) when (ex.Status == HttpStatusCode.Unauthorized)
         {
-            _blocked = true; _multiviewActive=false;
+            _blocked = true; _multiviewActive=false; RevokeSchedule();
             SetStatus("Revocato / non autorizzato","Scollegare in locale e chiedere un nuovo codice di associazione.","#402B35");
         }
         catch (ApiException ex) when (ex.Status == HttpStatusCode.RequestEntityTooLarge && _detailsVersion==1)
@@ -160,12 +161,13 @@ public partial class MainWindow : Window
     }
     private void Forget_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy||_scheduleActionBusy) return;
+        if(ScheduleReserved){MessageBox.Show(this,"Prima prendi il controllo manuale nella scheda Palinsesto.");return;}
         if (MessageBox.Show("Rimuovere le credenziali locali? Per invalidare anche la credenziale remota, revocare la postazione dalla dashboard.",
                 "Scollega postazione",MessageBoxButton.YesNo,MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         try
         {
-            CredentialStore.Delete(); _timer.Stop(); _credentials = null; _multiviewActive=false; _obsResult=null; _detailsVersion=0; _blocked = false; _storeError = false; _failures = 0;
+            CredentialStore.Delete(); _timer.Stop(); _credentials = null; OpenScheduleStore(); _multiviewActive=false; _obsResult=null; _detailsVersion=0; _blocked = false; _storeError = false; _failures = 0;
             LabelText.Text = "Regia: —"; SyncedText.Text = "Ultimo heartbeat: —"; ServerTimeText.Text = "Ora server: —"; IntervalText.Text = "Intervallo: —";
             SetStatus("Non associato","Generare un nuovo codice dalla dashboard.","#283849");
         }
@@ -257,7 +259,7 @@ public partial class MainWindow : Window
     {
         if (_closed) return;
         ShowFromTray();
-        if (MessageBox.Show(this,"Terminare StreamControl Agent? Gli heartbeat si fermeranno.",
+        if (MessageBox.Show(this,"Terminare StreamControl Agent? Gli heartbeat e lo scheduler si fermeranno. Eventuali azioni non verranno eseguite finché l’agent non sarà riavviato.",
             "StreamControl",MessageBoxButton.YesNo,MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         _exitRequested = true; Close();
     }

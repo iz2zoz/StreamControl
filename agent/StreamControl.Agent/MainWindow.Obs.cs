@@ -101,12 +101,14 @@ public partial class MainWindow
         };
         string rec=s.State is "ready" or "streaming" or "reconnecting"?(s.Recording?"Registrazione attiva":"Registrazione non attiva"):"Registrazione non verificabile";
         ObsDetailText.Text=rec+" · Controllo remoto: "+(_obsSettings.IsConfigured&&_obsSettings.RemoteEnabled?"abilitato":"disabilitato")+
-            (s.State=="ready"&&!s.SafeToClose?" · Chiusura bloccata (output o stato non verificato)":"");
-        ObsOpenButton.IsEnabled=!_obsBusy&&s.State=="closed";
-        ObsCloseButton.IsEnabled=!_obsBusy&&s.State=="ready"&&s.SafeToClose;
-        ObsStartButton.IsEnabled=!_obsBusy&&s.State=="ready";
-        ObsStopButton.IsEnabled=!_obsBusy&&(s.State is "streaming" or "reconnecting");
-        ObsSaveButton.IsEnabled=ObsBrowseButton.IsEnabled=!_obsBusy;
+            (s.State=="ready"&&!s.SafeToClose?" · Chiusura bloccata (output o stato non verificato)":"")+
+            (ScheduleReserved?" · Regia riservata al palinsesto; per comandi manuali usa la scheda Palinsesto.":"");
+        bool manual=!_obsBusy&&!ScheduleReserved;
+        ObsOpenButton.IsEnabled=manual&&s.State=="closed";
+        ObsCloseButton.IsEnabled=manual&&s.State=="ready"&&s.SafeToClose;
+        ObsStartButton.IsEnabled=manual&&s.State=="ready";
+        ObsStopButton.IsEnabled=manual&&(s.State is "streaming" or "reconnecting");
+        ObsSaveButton.IsEnabled=ObsBrowseButton.IsEnabled=manual;
         var d=_obsDetails;
         ObsCurrentText.Text="Profilo: "+(d.Profile??"—")+" · Raccolta: "+(d.Collection??"—");
         var profiles=d.Profiles.Length>0?d.Profiles:_catalog.Profiles?.Names??[];
@@ -116,7 +118,7 @@ public partial class MainWindow
         ObsCatalogText.Text=(d.Profiles.Length>0?"Profili: OBS":"Profili: cache "+Seen(_catalog.Profiles))+" · "+
             (d.Collections.Length>0?"Raccolte: OBS":"Raccolte: cache "+Seen(_catalog.Collections))+
             (_catalogSaveFailed?" · Cache su disco non disponibile.":"");
-        bool canSelect=!_obsBusy&&s.State=="ready"&&s.SafeToClose&&!s.Recording;
+        bool canSelect=manual&&s.State=="ready"&&s.SafeToClose&&!s.Recording;
         ObsProfileBox.IsEnabled=profiles.Length>0;
         ObsCollectionBox.IsEnabled=collections.Length>0;
         ObsProfileApply.IsEnabled=canSelect&&d.Profiles.Length>0;
@@ -132,7 +134,7 @@ public partial class MainWindow
     }
     private void SaveObs_Click(object sender,RoutedEventArgs e)
     {
-        if(_obsBusy)return;
+        if(_obsBusy||ScheduleReserved)return;
         try{
             if(!int.TryParse(ObsPortBox.Text,out int port))throw new ArgumentException();
             var next=new ObsSettings(ObsPathBox.Text.Trim().Trim('"'),port,ObsPasswordBox.Password,ObsRemoteBox.IsChecked==true,(ObsNetworkBox.SelectedItem as NetworkOption)?.Id??"",ObsRemoteBox.IsChecked==true&&ObsSelectionRemoteBox.IsChecked==true,MultiviewBox.IsChecked==true);
@@ -191,7 +193,7 @@ public partial class MainWindow
     }
     private async Task<ObsOutcome> RunObsAsync(string action,string origin,string? target=null)
     {
-        if(_obsBusy||_closed)return new("rejected","not_allowed");
+        if(_obsBusy||_closed||ScheduleReserved)return new("rejected","not_allowed");
         _obsBusy=true;RefreshObs();ObsActionText.Text=origin+": comando in corso…";
         try{
             if(_obsProbeTask is {IsCompleted:false})await _obsProbeTask;
