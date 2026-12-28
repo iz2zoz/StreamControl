@@ -3,6 +3,7 @@ declare(strict_types=1);
 define('SC_API',true);
 require dirname(__DIR__).'/private/bootstrap.php';
 require dirname(__DIR__).'/private/schedule.php';
+require dirname(__DIR__).'/private/youtube.php';
 header('Content-Type: application/json; charset=utf-8');
 function scheduleReply(int $status,array $body): never {http_response_code($status);echo json_encode($body,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);exit;}
 if($_SERVER['REQUEST_METHOD']!=='POST'){header('Allow: POST');scheduleReply(405,['error'=>'method_not_allowed']);}
@@ -19,7 +20,7 @@ if(!is_int($revision)||$revision< -1||$revision>2147483647||!is_int($day)||$day<
     scheduleReply(400,['error'=>'invalid_sync']);
 $clean=[];
 foreach($results as $r){$v=scheduleResultNormalize($r);if(!$v)scheduleReply(400,['error'=>'invalid_result']);$clean[]=$v;}
-ensureScheduleSchema();
+ensureYoutubeSchema();
 $db->beginTransaction();
 try{
     if(!q('SELECT id FROM sc_agents WHERE id=? AND token_hash=? AND revoked_at IS NULL FOR UPDATE',[$id,tokenHash($token)])->fetchColumn()){
@@ -37,14 +38,18 @@ try{
          [$r['event_id'],$r['revision'],$r['phase'],$r['outcome'],$r['code'],$r['at']]);
         $ack[]=scheduleResultKey($r);
     }
-    $events=null;
+    $events=null;$pending=null;
     if($rev!==$revision||$today!==$day){
-        $rows=q('SELECT * FROM sc_schedule_events WHERE agent_id=? AND close_at>=? AND prepare_at<=? ORDER BY prepare_at,id LIMIT 1001',[$id,$now-2*86400,$now+30*86400])->fetchAll();
+        $rows=q("SELECT e.*,j.status AS yt_status FROM sc_schedule_events e LEFT JOIN sc_yt_jobs j ON j.event_id=e.id WHERE e.agent_id=? AND e.close_at>=? AND e.prepare_at<=? ORDER BY e.prepare_at,e.id LIMIT 1001",[$id,$now-2*86400,$now+30*86400])->fetchAll();
         if(count($rows)>1000){$db->rollBack();scheduleReply(409,['error'=>'snapshot_too_large']);}
-        $events=array_map('scheduleWire',$rows);
+        $events=[];$pending=[];
+        foreach($rows as $r){
+            if($r['yt_status']===null||$r['yt_status']==='ready'||$r['canceled'])$events[]=scheduleWire($r);
+            else $pending[]=scheduleWire($r);
+        }
     }
     q('UPDATE sc_schedule_state SET ack_revision=?,synced_at=UTC_TIMESTAMP(),enabled=? WHERE agent_id=?',
         [$revision>=0&&$revision<=$rev?$revision:null,(int)$enabled,$id]);
     $db->commit();
-    scheduleReply(200,['agent_id'=>$id,'revision'=>$rev,'day'=>$today,'server_at'=>$now,'lease_until'=>$now+86400,'events'=>$events,'accepted'=>$ack]);
+    scheduleReply(200,['agent_id'=>$id,'revision'=>$rev,'day'=>$today,'server_at'=>$now,'lease_until'=>$now+86400,'events'=>$events,'pending_events'=>$pending,'accepted'=>$ack]);
 }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}

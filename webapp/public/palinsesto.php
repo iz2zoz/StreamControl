@@ -6,7 +6,8 @@ require dirname(__DIR__).'/private/obs.php';
 require dirname(__DIR__).'/private/multiview.php';
 require dirname(__DIR__).'/private/schedule.php';
 require dirname(__DIR__).'/private/view.php';
-requireAccountsSchema();sessionInit();$user=requireUser();ensureObsSchema();ensureScheduleSchema();
+require dirname(__DIR__).'/private/youtube.php';
+requireAccountsSchema();sessionInit();$user=requireUser();ensureObsSchema();ensureYoutubeSchema();
 $zone=new DateTimeZone($cfg['timezone']);$now=time();$error='';$notice=(string)($_SESSION['schedule_notice']??'');unset($_SESSION['schedule_notice']);
 $agents=q('SELECT a.id,a.label,a.hostname,a.last_seen,s.revision,s.ack_revision,s.synced_at,s.enabled FROM sc_agents a LEFT JOIN sc_schedule_state s ON s.agent_id=a.id WHERE a.revoked_at IS NULL ORDER BY a.label,a.id')->fetchAll();
 $byId=array_column($agents,null,'id');
@@ -18,10 +19,10 @@ if(scheduleId($_GET['edit']??null)){
 }
 if($_SERVER['REQUEST_METHOD']==='POST'){
     csrf();if(!canManageRegies($user)){http_response_code(403);exit('Operazione non autorizzata.');}
-    $action=field('action');$agent=field('agent');$id=field('id');$expected=field('revision');$selected=$agent;
+    $action=field('action');$agent=field('agent');$id=field('id');$expected=field('revision');$selected=$agent;$ytLocked=false;
     try{
         if(!scheduleId($agent)||!isset($byId[$agent]))throw new DomainException('Regia non valida.');
-        $db->beginTransaction();accountLock();$actor=lockActor($user);
+        ytLock();$ytLocked=true;$db->beginTransaction();accountLock();$actor=lockActor($user);
         if(!canManageRegies($actor))throw new DomainException('Operazione non autorizzata.');
         if(!q('SELECT id FROM sc_agents WHERE id=? AND revoked_at IS NULL FOR UPDATE',[$agent])->fetchColumn())throw new DomainException('Regia revocata.');
         $now=time();$existing=null;
@@ -32,9 +33,11 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if((int)$existing['prepare_at']<=$now+300)throw new DomainException('Evento troppo vicino o in esecuzione. Non si può modificare a meno di 5 minuti dalla preparazione.');
         }
         if($action==='cancel'||$action==='cancel_series'){
-            if($action==='cancel_series'&&$existing['series_id']!==null)
+            if($action==='cancel_series'&&$existing['series_id']!==null){
+                $affected=q('SELECT id FROM sc_schedule_events WHERE agent_id=? AND series_id=? AND canceled=0 AND prepare_at>=? AND prepare_at>?',[$agent,$existing['series_id'],$existing['prepare_at'],$now+300])->fetchAll(PDO::FETCH_COLUMN);
+                foreach($affected as $eventId)ytQueueCancel($eventId);
                 q('UPDATE sc_schedule_events SET canceled=1,revision=revision+1,modified_at=UTC_TIMESTAMP() WHERE agent_id=? AND series_id=? AND canceled=0 AND prepare_at>=? AND prepare_at>?',[$agent,$existing['series_id'],$existing['prepare_at'],$now+300]);
-            else q('UPDATE sc_schedule_events SET canceled=1,revision=revision+1,modified_at=UTC_TIMESTAMP() WHERE id=?',[$id]);
+            }else{ytQueueCancel($id);q('UPDATE sc_schedule_events SET canceled=1,revision=revision+1,modified_at=UTC_TIMESTAMP() WHERE id=?',[$id]);}
             scheduleBump($agent);audit('user:'.$user['id'],'schedule.cancel',$id);
             $notice='Annullamento salvato; verifica la conferma di sincronizzazione della regia.';
         }elseif($action==='create'||$action==='edit'){
@@ -44,6 +47,17 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
             if(!obsNameValid($profile)||!in_array($profile,$catalog['profiles']['names']??[],true)||
                !obsNameValid($collection)||!in_array($collection,$catalog['collections']['names']??[],true))
                 throw new DomainException('Seleziona un profilo e una raccolta dal catalogo memorizzato della regia.');
+            $template=null;$job=$action==='edit'?ytJob($id):null;
+            if($job){
+                $template=ytTemplate($job['template_id']);
+            }elseif(field('youtube_template')!==''){
+                $template=ytTemplate(field('youtube_template'));
+                if(!$template||$template['archived'])throw new DomainException('Modello YouTube non valido o archiviato.');
+            }
+            if($template){
+                if($template['agent_id']!==$agent||$template['profile_name']!==$profile)throw new DomainException('Seleziona il profilo OBS associato al modello YouTube.');
+                ytText($title,100,'Titolo YouTube');
+            }
             $duration=scheduleInt(field('duration'),1,1440,'Durata');
             $prep=scheduleInt(field('prep'),2,120,'Anticipo preparazione');
             $lead=scheduleInt(field('lead'),0,60,'Anticipo streaming');
@@ -65,19 +79,28 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
                     if($action==='edit'&&($other['id']??null)===$id)continue;
                     if(scheduleOverlap($times,$other))throw new DomainException('Sovrapposizione con '.$other['title'].' del '.scheduleDate((int)$other['prepare_at']).'. Considera preparazione, stop, chiusura e margine di 1 minuto.');
                 }
+                if($template)ytCheckSlot($template,$times,$action==='edit'?$id:'');
                 $pending[]=$times+['title'=>$title];
             }
             foreach($pending as $t){
                 $params=[$title,$profile,$collection,$t['start_at'],$t['end_at'],$t['prepare_at'],$t['stream_at'],$t['stop_at'],$t['close_at'],$closeObs];
-                if($action==='edit')q('UPDATE sc_schedule_events SET title=?,profile_name=?,collection_name=?,start_at=?,end_at=?,prepare_at=?,stream_at=?,stop_at=?,close_at=?,close_obs=?,revision=revision+1,modified_at=UTC_TIMESTAMP() WHERE id=?',array_merge($params,[$id]));
-                else q('INSERT INTO sc_schedule_events(id,agent_id,series_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,close_obs,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',array_merge([randomToken(16),$agent,$series],$params));
+                if($action==='edit'){
+                    q('UPDATE sc_schedule_events SET title=?,profile_name=?,collection_name=?,start_at=?,end_at=?,prepare_at=?,stream_at=?,stop_at=?,close_at=?,close_obs=?,revision=revision+1,modified_at=UTC_TIMESTAMP() WHERE id=?',array_merge($params,[$id]));
+                    if($job)ytQueueEdit($id);
+                    elseif($template)q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$id,$template['id']]);
+                }else{
+                    $eventId=randomToken(16);
+                    q('INSERT INTO sc_schedule_events(id,agent_id,series_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,close_obs,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',array_merge([$eventId,$agent,$series],$params));
+                    if($template)q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$eventId,$template['id']]);
+                }
             }
             scheduleBump($agent);audit('user:'.$user['id'],'schedule.'.$action,$id!==''?$id:($series??$agent));
             $notice=count($pending).' evento/i salvati; attendi la conferma di sincronizzazione.';
         }else throw new DomainException('Azione non valida.');
-        $db->commit();$_SESSION['schedule_notice']=$notice;redirect('palinsesto.php?regia='.$agent);
+        $db->commit();ytUnlock();$ytLocked=false;$_SESSION['schedule_notice']=$notice;redirect('palinsesto.php?regia='.$agent);
     }catch(DomainException $ex){if($db->inTransaction())$db->rollBack();$error=$ex->getMessage();if(!isset($byId[$selected]))$selected=$agents[0]['id']??'';if(isset($existing)&&$existing)$edit=$existing;}
     catch(Throwable $ex){if($db->inTransaction())$db->rollBack();throw $ex;}
+    finally{if($ytLocked)ytUnlock();}
 }
 $range=in_array($_GET['range']??'7',['1','7','30'],true)?(int)($_GET['range']??7):7;
 $from=$_GET['from']??scheduleDate(time(),'Y-m-d');if(!is_string($from)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$from))$from=scheduleDate(time(),'Y-m-d');
@@ -86,20 +109,24 @@ if(!$base||$base->format('Y-m-d')!==$from){$from=scheduleDate(time(),'Y-m-d');$b
 $fromAt=$base->getTimestamp();$untilAt=$base->modify('+'.$range.' days')->getTimestamp();
 $rows=$selected==='all'?q('SELECT ev.* FROM sc_schedule_events ev JOIN sc_agents a ON a.id=ev.agent_id AND a.revoked_at IS NULL WHERE ev.start_at<? AND ev.end_at>=? ORDER BY ev.start_at,ev.id',[$untilAt,$fromAt])->fetchAll():
     ($selected!==''?q('SELECT * FROM sc_schedule_events WHERE agent_id=? AND start_at<? AND end_at>=? ORDER BY start_at,id',[$selected,$untilAt,$fromAt])->fetchAll():[]);
-$results=[];
+$results=[];$ytRows=[];
 if($rows){
     $ids=array_column($rows,'id');
+    $ytRows=array_column(q('SELECT j.event_id,j.status,j.broadcast_id,j.message,j.remote_status,j.remote_checked_at,t.label FROM sc_yt_jobs j JOIN sc_yt_templates t ON t.id=j.template_id WHERE j.event_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll(),null,'event_id');
     foreach(q('SELECT * FROM sc_schedule_results WHERE event_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll() as $r)
         $results[$r['event_id']][$r['revision']][$r['phase']]=$r;
 }
 $catalog=isset($byId[$selected])?catalogForAgent($selected):[];
+$ytOptions=isset($byId[$selected])?ytTemplateOptions($selected):[];
+$editJob=$edit?ytJob($edit['id']):null;
+$editTemplate=$editJob?ytTemplate($editJob['template_id']):null;
 $st=$byId[$selected]??null;
 $syncOk=$st&&$st['synced_at']&&($st['ack_revision']!==null&&(int)$st['ack_revision']===(int)$st['revision'])&&strtotime($st['synced_at'].' UTC')>=time()-75;
 $posted=$_SERVER['REQUEST_METHOD']==='POST'&&in_array(field('action'),['create','edit'],true);
 $formValue=static fn(string $name,$fallback)=>$posted?field($name):(string)$fallback;
 pageStart('Palinsesto',true);
 ?>
-<div class="heading"><div><h1>Palinsesto</h1><p>Programmazione OBS · Fuso <?= e($cfg['timezone']) ?></p></div><a class="button secondary" href="palinsesto.php?regia=<?= e($selected) ?>&amp;from=<?= e($from) ?>&amp;range=<?= $range ?>">Aggiorna</a></div>
+<div class="heading"><div><h1>Palinsesto</h1><p>Programmazione OBS / YouTube · Fuso <?= e($cfg['timezone']) ?></p></div><a class="button secondary" href="palinsesto.php?regia=<?= e($selected) ?>&amp;from=<?= e($from) ?>&amp;range=<?= $range ?>">Aggiorna</a></div>
 <?php notice($error);notice($notice,'success'); ?>
 <?php if(!$agents): ?><section class="panel"><p>Associa una regia prima di creare il palinsesto.</p></section><?php else: ?>
 <section class="panel">
@@ -116,10 +143,13 @@ pageStart('Palinsesto',true);
 <?php if(empty($catalog['profiles']['names'])||empty($catalog['collections']['names'])): ?><p class="notice">Apri OBS sulla regia per rilevare profili e raccolte scene; quindi aggiorna questa pagina.</p><?php else: ?>
 <form method="post" class="schedule-form"><?= csrfField() ?><input type="hidden" name="action" value="<?= $edit?'edit':'create' ?>"><input type="hidden" name="agent" value="<?= e($selected) ?>">
 <?php if($edit): ?><input type="hidden" name="id" value="<?= e($edit['id']) ?>"><input type="hidden" name="revision" value="<?= e($edit['revision']) ?>"><?php endif; ?>
-<label class="schedule-wide">Titolo<input name="title" maxlength="200" value="<?= e($formValue('title',$edit['title']??'')) ?>" required></label>
+<?php if(!$editTemplate): ?>
+<label class="schedule-wide">Modello YouTube<select name="youtube_template" id="youtube-template"><option value="">Solo OBS (nessuna diretta YouTube)</option><?php foreach($ytOptions as $t): ?><option value="<?= e($t['id']) ?>" data-profile="<?= e($t['profile_name']) ?>" data-title="<?= e($t['default_title']) ?>" <?= $formValue('youtube_template','')===$t['id']?'selected':'' ?>><?= e($t['label'].' · '.$t['channel_title'].' · '.$t['profile_name']) ?></option><?php endforeach; ?></select></label>
+<?php elseif($editTemplate): ?><p class="hint schedule-wide">Modello YouTube: <?= e($editTemplate['label']) ?> · Il broadcast verrà aggiornato dal worker.</p><?php endif; ?>
+<label class="schedule-wide">Titolo<input name="title" id="schedule-title" maxlength="200" value="<?= e($formValue('title',$edit['title']??'')) ?>" required></label>
 <label>Inizio evento<input name="start" type="datetime-local" value="<?= e($formValue('start',$edit?scheduleDate((int)$edit['start_at'],'Y-m-d\TH:i'):scheduleDate(time()+3600,'Y-m-d\TH:i'))) ?>" required></label>
 <label>Durata (minuti)<input name="duration" type="number" min="1" max="1440" value="<?= e($formValue('duration',$edit?((int)$edit['end_at']-(int)$edit['start_at'])/60:60)) ?>" required></label>
-<label>Profilo OBS<select name="profile" required><option value="">Scegli un profilo</option><?php foreach($catalog['profiles']['names'] as $v): ?><option value="<?= e($v) ?>" <?= $formValue('profile',$edit['profile_name']??'')===$v?'selected':'' ?>><?= e($v) ?></option><?php endforeach; ?></select></label>
+<label>Profilo OBS<select name="profile" id="schedule-profile" required><option value="">Scegli un profilo</option><?php foreach($catalog['profiles']['names'] as $v): ?><option value="<?= e($v) ?>" <?= $formValue('profile',$edit['profile_name']??'')===$v?'selected':'' ?>><?= e($v) ?></option><?php endforeach; ?></select></label>
 <label>Raccolta scene<select name="collection" required><option value="">Scegli una raccolta</option><?php foreach($catalog['collections']['names'] as $v): ?><option value="<?= e($v) ?>" <?= $formValue('collection',$edit['collection_name']??'')===$v?'selected':'' ?>><?= e($v) ?></option><?php endforeach; ?></select></label>
 <label>Apri e prepara (min prima)<input name="prep" type="number" min="2" max="120" value="<?= e($formValue('prep',$edit?((int)$edit['start_at']-(int)$edit['prepare_at'])/60:10)) ?>" required></label>
 <label>Start streaming (min prima)<input name="lead" type="number" min="0" max="60" value="<?= e($formValue('lead',$edit?((int)$edit['start_at']-(int)$edit['stream_at'])/60:1)) ?>" required></label>
@@ -131,18 +161,19 @@ pageStart('Palinsesto',true);
 <fieldset class="schedule-wide schedule-weekdays"><legend>Giorni della settimana (solo ripetizione settimanale; vuoto = giorno iniziale)</legend>
 <?php foreach([1=>'Lun',2=>'Mar',3=>'Mer',4=>'Gio',5=>'Ven',6=>'Sab',7=>'Dom'] as $day=>$name): ?><label class="schedule-check"><input type="checkbox" name="weekdays[]" value="<?= $day ?>" <?= $posted&&is_array($_POST['weekdays']??null)&&in_array((string)$day,$_POST['weekdays'],true)?'checked':'' ?>> <?= e($name) ?></label><?php endforeach; ?>
 </fieldset><?php endif; ?>
-<p class="hint schedule-wide">Controlla la destinazione del profilo OBS. La programmazione non crea ancora eventi YouTube; la sequenza sigle e scene resta a Advanced Scene Switcher. Le ricorrenze vengono materializzate fino al termine scelto (max 180 giorni).</p>
+<p class="hint schedule-wide">Controlla la destinazione del profilo OBS. Con un modello YouTube, l’evento viene consegnato all’agent solo dopo la preparazione del broadcast. Auto start può andare in diretta appena arriva il segnale OBS, anche prima dell’orario nominale: usa l’anticipo per la sigla. La sequenza scene resta a Advanced Scene Switcher. Le ricorrenze vengono materializzate fino al termine scelto (max 180 giorni).</p>
 <button><?= $edit?'Salva occorrenza':'Crea evento/i' ?></button></form><?php endif; ?>
 </section><?php endif; ?>
 <section class="panel setup-next"><h2>Eventi programmati</h2>
 <?php if(!$rows): ?><p class="muted">Nessun evento nel periodo selezionato.</p><?php endif; ?>
 <div class="schedule-list"><?php foreach($rows as $r):
-$phases=$results[$r['id']][$r['revision']]??[];
+$phases=$results[$r['id']][$r['revision']]??[];$yj=$ytRows[$r['id']]??null;
 $canEdit=canManageRegies($user)&&!$r['canceled']&&(int)$r['prepare_at']>time()+300;
 ?>
 <article class="schedule-event"><div class="section-head"><div><h3><?= e($r['title']) ?></h3><p><?= e(scheduleDate((int)$r['start_at']).' – '.scheduleDate((int)$r['end_at'])) ?><?= $r['series_id']?' · Ricorrente':'' ?></p></div>
 <span class="badge <?= $r['canceled']?'revoked':(isset($phases['stop'])&&$phases['stop']['outcome']==='ok'?'online':'stale') ?>"><?= $r['canceled']?'Annullato':(isset($phases['stop'])&&$phases['stop']['outcome']==='ok'?'Stop verificato':((int)$r['close_at']<time()?'Verifica esiti':'Programmato')) ?></span></div>
 <p class="muted"><a href="palinsesto.php?regia=<?= e($r['agent_id']) ?>&amp;from=<?= e($from) ?>"><?= e($byId[$r['agent_id']]['label']??'Regia') ?></a> · <?= e($r['profile_name']) ?> · <?= e($r['collection_name']) ?></p>
+<?php if($yj): ?><p><span class="badge <?= $yj['status']==='ready'?'online':'stale' ?>">YouTube · <?= e(YT_LABELS[$yj['status']]??$yj['status']) ?></span> <?= e($yj['label']) ?><?php if($yj['remote_status']): ?> · <?= e($yj['remote_status']) ?><?php endif; ?><?php if($yj['broadcast_id']): ?> · <a href="https://www.youtube.com/watch?v=<?= e($yj['broadcast_id']) ?>" target="_blank" rel="noopener noreferrer">Diretta</a><?php endif; ?><?php if($yj['message']): ?> · <?= e($yj['message']) ?><?php endif; ?></p><?php endif; ?>
 <div class="schedule-phases"><?php foreach(['prepare'=>'prepare_at','start'=>'stream_at','stop'=>'stop_at','close'=>'close_at'] as $phase=>$key):
 $res=$phases[$phase]??null; ?>
 <div><small><?= e(SCHEDULE_PHASES[$phase]) ?></small><strong><?= e(scheduleDate((int)$r[$key],'d/m H:i')) ?></strong>

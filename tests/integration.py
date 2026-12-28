@@ -404,3 +404,34 @@ new=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["t
 require(new["revision"]>snap["revision"] and next(x for x in new["events"] if x["id"]==event["id"])["canceled"],"explicit cancellation and revision")
 require("Esiti della revisione precedente" in owner.req(schedule_url,200),"old offline outcome remains visible")
 print("PASS: scheduler integration")
+# 0.4.0: page permissions, callback state and worker auth without real Google calls.
+require("YouTube Live Manager" in owner.req("/youtube.php",200),"YouTube page")
+require("Client secret" not in viewer.req("/youtube.php",200),"viewer cannot see OAuth settings")
+submit(viewer,"/youtube.php","settings",expected=403,client_id="fixture.apps.googleusercontent.com",client_secret="fixture-secret")
+owner.req("/youtube_worker.php",405)
+owner.req("/youtube_worker.php",401,form={})
+owner.req("/youtube_callback.php",403,form={"state":"a"*64,"code":"fake"})
+print("PASS: YouTube authorization boundaries")
+
+# Full gate test with a fixture representing a connected Google channel, no external calls.
+import subprocess
+def yt_fixture(action, identifier):
+    return subprocess.check_output(["php","tests/youtube_fixture.php",action,identifier],
+        env={**os.environ,"SC_TEST_MODE":"1"},text=True).strip()
+template_id=yt_fixture("template",obs_info["agent_id"])
+yt_params={**params,"title":"YT gate fixture","start":(local_start+timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M"),
+           "repeat":"none","youtube_template":template_id}
+submit(owner,schedule_url,"create",**yt_params)
+sync.update(revision=-1,day=0,results=[])
+gate=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+pending=next(x for x in gate["pending_events"] if x["title"]=="YT gate fixture")
+require(all(x["id"]!=pending["id"] for x in gate["events"]),"unprepared YouTube event display-only")
+require("YT gate fixture" in owner.req(schedule_url,200),"YouTube event present centrally")
+require("mock-credential" not in json.dumps(gate),"OAuth secret not sent to agent")
+yt_fixture("ready",pending["id"])
+sync.update(revision=gate["revision"],day=gate["day"])
+authorized=json.loads(obs_agent.req("/schedule_api.php",200,body=sync,token=obs_info["token"]))
+require(authorized["revision"]>gate["revision"] and any(x["id"]==pending["id"] for x in authorized["events"]) and
+        all(x["id"]!=pending["id"] for x in authorized["pending_events"]),"prepared broadcast enters executable plan")
+submit(owner,schedule_url,"cancel",agent=obs_info["agent_id"],id=pending["id"],revision=pending["revision"])
+print("PASS: YouTube gate and cancellation")

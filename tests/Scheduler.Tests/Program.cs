@@ -29,6 +29,15 @@ var newer=e with{Revision=2};
 var skipped=state.Put(new(e.Id,e.Revision,"prepare","skipped","manual",t));
 var revisedSkip=ScheduleRules.Merge(skipped,reply with{Events=[newer]},t,true);
 Check(ScheduleRules.Next(revisedSkip,t,true)?.SkipCode=="manual","local skip survives revision");
+var pendingReply=new ScheduleReply("agent",3,(int)(t/86400),t,t+86400,[],[],[e]);
+var displayOnly=ScheduleRules.Merge(new ScheduleState(Enabled:true),pendingReply,t,true);
+Check(displayOnly.Plan.Length==0&&displayOnly.Waiting.Length==1&&ScheduleRules.Next(displayOnly,t,true) is null,"pending YouTube shown but never executable");
+var authorized=ScheduleRules.Merge(displayOnly,pendingReply with{Revision=4,Events=[e],PendingEvents=[]},t,true);
+Check(authorized.Waiting.Length==0&&ScheduleRules.Next(authorized,t,true) is {Phase:"prepare",SkipCode:null},"authorized YouTube moves into executable plan");
+try{
+    ScheduleRules.Merge(displayOnly,pendingReply with{Events=[e]},t,true);
+    throw new Exception("duplicate pending/executable accepted");
+}catch(InvalidDataException){}
 var dir=Path.Combine(Path.GetTempPath(),"sc-schedule-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
 try{
  var path=Path.Combine(dir,"schedule.sqlite");

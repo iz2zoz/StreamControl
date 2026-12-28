@@ -23,3 +23,14 @@ if(obsPage) setInterval(()=>{
     if(!document.hidden && !['INPUT','TEXTAREA','BUTTON','A','SELECT'].includes(document.activeElement?.tagName)
        && (window.getSelection()?.toString()||'')==='') location.replace(obsPage.dataset.obsRefresh+'&poll=1');
 },10000);
+
+// Prefill the title/profile only when an operator explicitly selects a YouTube template.
+document.addEventListener('change', function(event){
+    var select=event.target;
+    if(select.id!=='youtube-template')return;
+    var o=select.options[select.selectedIndex];
+    if(!o || !o.value)return;
+    var title=document.getElementById('schedule-title'), profile=document.getElementById('schedule-profile');
+    if(title && !title.value)title.value=o.dataset.title||'';
+    if(profile)profile.value=o.dataset.profile||'';
+});

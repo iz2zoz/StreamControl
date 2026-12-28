@@ -58,3 +58,56 @@ if((int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fet
    (int)q('SELECT COUNT(*) FROM sc_obs_commands WHERE id=?',[$cid])->fetchColumn()!==1)
     throw new RuntimeException('Schedule migration or revision failed.');
 echo "PASS: additive scheduler migration and per-agent revision\n";
+
+require __DIR__.'/../webapp/private/youtube.php';
+ensureYoutubeSchema();ensureYoutubeSchema();
+if((int)q('SELECT COUNT(*) FROM sc_schedule_state WHERE agent_id=? AND revision=2',[$aid])->fetchColumn()!==1)throw new RuntimeException('Existing scheduler lost');
+q('INSERT INTO sc_yt_settings(id,client_id,client_secret) VALUES(1,?,?)',['fixture.apps.googleusercontent.com',ytSeal('secret')]);
+q('INSERT INTO sc_yt_channels(id,title,refresh_secret) VALUES(?,?,?)',['UC_fixture','Canale test',ytSeal('refresh')]);
+$tid=randomToken(16);$eid=randomToken(16);
+q('INSERT INTO sc_yt_templates(id,label,channel_id,agent_id,profile_name,stream_id,default_title,description,privacy,made_for_kids,dvr) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+   [$tid,'Modello','UC_fixture',$aid,'HD','stream_fixture','Messa','Descrizione','private',0,1]);
+$times=scheduleTimes(time()+7200,60,10,1,1,2);
+q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+   array_merge([$eid,$aid,'Messa','HD','Messa'],array_values($times)));
+q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$eid,$tid]);
+define('SC_YOUTUBE_TEST',true);
+$remote=null;$insertions=0;$failInsert=false;$occupied=false;
+$GLOBALS['scYoutubeTestTransport']=static function(string $url,string $method,array $headers,?string $body)use(&$remote,&$insertions,&$failInsert,&$occupied):array{
+    $path=parse_url($url,PHP_URL_PATH);parse_str((string)parse_url($url,PHP_URL_QUERY),$p);
+    if($path==='/token')return ['access_token'=>'mock'];
+    if($path==='/youtube/v3/liveBroadcasts'){
+        if($method==='POST'){
+            $insertions++;if($failInsert)throw new YtHttpError(0,'transport');
+            $remote=json_decode($body,true,512,JSON_THROW_ON_ERROR);
+            $remote['id']='video_fixture';$remote['snippet']['channelId']='UC_fixture';$remote['status']['lifeCycleStatus']='created';return $remote;
+        }
+        if($method==='DELETE'){$remote=null;return [];}
+        if(isset($p['id']))return ['items'=>$remote?[$remote]:[]];
+        if($occupied&&$p['broadcastStatus']==='upcoming')return ['items'=>[['id'=>'other','contentDetails'=>['boundStreamId'=>'stream_fixture']]]];
+        return ['items'=>[]];
+    }
+    if($path==='/youtube/v3/liveStreams')return ['items'=>[['id'=>'stream_fixture','status'=>['streamStatus'=>'inactive'],'contentDetails'=>['isReusable'=>true]]]];
+    if($path==='/youtube/v3/liveBroadcasts/bind'){
+        $remote['contentDetails']['boundStreamId']=$p['streamId']??null;$remote['status']['lifeCycleStatus']='ready';return $remote;
+    }
+    throw new RuntimeException('Unexpected mock API call');
+};
+ytRun();
+if(ytJob($eid)['status']!=='staged'||$insertions!==1||isset($remote['contentDetails']['boundStreamId']))throw new RuntimeException('Future broadcast not safely staged');
+q('UPDATE sc_schedule_events SET prepare_at=? WHERE id=?',[time()+1800,$eid]);
+q('UPDATE sc_yt_jobs SET updated_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 MINUTE) WHERE event_id=?',[$eid]);
+$occupied=true;ytRun();
+if(ytJob($eid)['status']!=='staged'||isset($remote['contentDetails']['boundStreamId']))throw new RuntimeException('Occupied key armed');
+$occupied=false;q('UPDATE sc_yt_jobs SET updated_at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 MINUTE) WHERE event_id=?',[$eid]);ytRun();
+if(ytJob($eid)['status']!=='ready'||$insertions!==1||$remote['contentDetails']['boundStreamId']!=='stream_fixture'||(int)q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$aid])->fetchColumn()!==3)throw new RuntimeException('Broadcast not armed or schedule not bumped');
+echo "PASS: YouTube staging, occupied key guard, verified bind, schedule revision\n";
+$other=randomToken(16);$times=scheduleTimes(time()+14400,60,10,1,1,2);
+q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+    array_merge([$other,$aid,'Messa 2','HD','Messa'],array_values($times)));
+q('INSERT INTO sc_yt_jobs(event_id,template_id,updated_at) VALUES(?,?,UTC_TIMESTAMP())',[$other,$tid]);
+$failInsert=true;ytRun();ytRun();
+if(ytJob($other)['status']!=='uncertain'||$insertions!==2)throw new RuntimeException('Ambiguous insert repeated');
+ytQueueCancel($eid);ytRun();
+if(ytJob($eid)['status']!=='deleted'||$remote!==null)throw new RuntimeException('Scheduled broadcast not deleted');
+echo "PASS: ambiguous insert never repeated, managed future cancellation\n";

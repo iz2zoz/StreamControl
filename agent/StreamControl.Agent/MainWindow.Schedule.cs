@@ -177,8 +177,9 @@ public partial class MainWindow
         var start=DateTimeOffset.Now.Date;
         int range=ScheduleRangeBox.SelectedIndex switch{0=>1,2=>30,_=>7};
         var from=new DateTimeOffset(start).ToUnixTimeSeconds();var to=new DateTimeOffset(start.AddDays(range)).ToUnixTimeSeconds();
-        var rows=_schedule.Plan.Where(e=>e.StartAt<to&&(e.EndAt>=from||_schedule.Reserved(e))).OrderBy(e=>e.StartAt).Select(e=>{
-            string phases=string.Join("\n",ScheduleRules.Phases.Select(phase=>{
+        var rows=_schedule.Plan.Concat(_schedule.Waiting).Where(e=>e.StartAt<to&&(e.EndAt>=from||_schedule.Reserved(e))).OrderBy(e=>e.StartAt).Select(e=>{
+            bool pending=_schedule.Waiting.Any(x=>x.Id==e.Id);
+            string phases=pending?"YouTube — broadcast in preparazione; nessun avvio autorizzato":string.Join("\n",ScheduleRules.Phases.Select(phase=>{
                 var r=_schedule.Result(e,phase);
                 return LocalAt(e.Due(phase),"dd/MM HH:mm")+"  "+PhaseLabel(phase)+" — "+OutcomeLabel(r?.Outcome)+(r is null?"":" ("+CodeLabel(r.Code)+")");
             }));
@@ -212,7 +213,7 @@ public partial class MainWindow
     private async void ScheduleSkip_Click(object sender,RoutedEventArgs e)
     {
         if(_scheduleActionBusy||ScheduleEventList.SelectedItem is not ScheduleRow row)return;
-        var ev=_schedule.Plan.FirstOrDefault(x=>x.Id==row.Id&&x.Revision==row.Revision);
+        var ev=_schedule.Plan.Concat(_schedule.Waiting).FirstOrDefault(x=>x.Id==row.Id&&x.Revision==row.Revision);
         if(ev is null||_schedule.Result(ev,"start") is {Outcome:"ok" or "running" or "uncertain"}){
             MessageBox.Show(this,"Evento già avviato o incerto. Usa il passaggio a controllo manuale.");return;
         }

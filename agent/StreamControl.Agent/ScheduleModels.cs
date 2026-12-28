@@ -27,10 +27,11 @@ internal sealed record PhaseResult(string EventId,int Revision,string Phase,stri
 }
 internal sealed record ScheduleState(
     int Revision=-1,int Day=0,long LastSync=0,long LeaseUntil=0,bool Enabled=false,
-    ScheduledEvent[]? Events=null,PhaseResult[]? Results=null)
+    ScheduledEvent[]? Events=null,PhaseResult[]? Results=null,ScheduledEvent[]? PendingEvents=null)
 {
     [JsonIgnore] public ScheduledEvent[] Plan=>Events??[];
     [JsonIgnore] public PhaseResult[] Journal=>Results??[];
+    [JsonIgnore] public ScheduledEvent[] Waiting=>PendingEvents??[];
     internal PhaseResult? Result(ScheduledEvent e,string phase)=>Journal.FirstOrDefault(r=>r.EventId==e.Id&&r.Revision==e.Revision&&r.Phase==phase);
     internal ScheduleState Put(PhaseResult result)
         =>this with{Results=Journal.Where(r=>r.Key!=result.Key).Append(result).ToArray()};
@@ -46,7 +47,8 @@ internal sealed record ScheduleReply(
     [property:JsonPropertyName("server_at")] long ServerAt,
     [property:JsonPropertyName("lease_until")] long LeaseUntil,
     [property:JsonPropertyName("events")] ScheduledEvent[]? Events,
-    [property:JsonPropertyName("accepted")] string[] Accepted);
+    [property:JsonPropertyName("accepted")] string[] Accepted,
+    [property:JsonPropertyName("pending_events")] ScheduledEvent[]? PendingEvents=null);
 internal sealed record PhaseDecision(ScheduledEvent Event,string Phase,string? SkipCode=null);
 internal static class ScheduleRules
 {
@@ -95,6 +97,8 @@ internal static class ScheduleRules
     {
         if(reply.Revision<0||reply.Revision<state.Revision||reply.ServerAt<946684800||reply.ServerAt>4102444800||reply.Events is null&&(reply.Revision!=state.Revision||reply.Day!=state.Day)||
             reply.Events is {Length:>1000}||reply.Events is not null&&(!reply.Events.All(Valid)||reply.Events.Select(e=>e.Id).Distinct().Count()!=reply.Events.Length)||
+            reply.PendingEvents is {Length:>1000}||reply.PendingEvents is not null&&(reply.Events is null||!reply.PendingEvents.All(Valid)||reply.PendingEvents.Any(e=>e.Canceled)||
+                reply.PendingEvents.Select(e=>e.Id).Distinct().Count()!=reply.PendingEvents.Length||reply.PendingEvents.Length+reply.Events.Length>1000||reply.PendingEvents.Any(e=>reply.Events.Any(x=>x.Id==e.Id)))||
             reply.LeaseUntil<reply.ServerAt||reply.LeaseUntil-reply.ServerAt>86400||reply.Day!=reply.ServerAt/86400||
             reply.Accepted is null||reply.Accepted.Length>96)throw new InvalidDataException("Palinsesto non valido.");
         var plan=reply.Events??state.Plan;
@@ -103,9 +107,10 @@ internal static class ScheduleRules
         foreach(var old in state.Plan.Where(e=>state.Result(e,"start") is {Outcome:"ok" or "running" or "uncertain"}&&state.Result(e,"close") is null)){
             plan=plan.Where(e=>e.Id!=old.Id).Append(old).ToArray();
         }
+        var waiting=(reply.Events is null?state.Waiting:reply.PendingEvents??[]).Where(e=>!plan.Any(x=>x.Id==e.Id)).ToArray();
         var ack=reply.Accepted.ToHashSet(StringComparer.Ordinal);
         return state with{Revision=reply.Revision,Day=reply.Day,LastSync=reply.ServerAt,LeaseUntil=clockOk?reply.LeaseUntil:0,
-            Events=plan.OrderBy(e=>e.PrepareAt).ToArray(),
+            Events=plan.OrderBy(e=>e.PrepareAt).ToArray(),PendingEvents=waiting,
             Results=state.Journal.Select(r=>ack.Contains(r.Key)&&r.Outcome!="running"?r with{Sent=true}:r)
                 .Where(r=>!r.Sent||r.At>=localNow-35*86400||(r.Code=="manual"&&r.At>=localNow-366*86400)||plan.Any(e=>e.Id==r.EventId&&e.Revision==r.Revision)).ToArray()};
     }

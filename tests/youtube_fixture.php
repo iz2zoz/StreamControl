@@ -1,0 +1,23 @@
+<?php
+declare(strict_types=1);
+// Only CI, no OAuth or HTTP. This file is not included in the webapp package.
+if(PHP_SAPI!=='cli'||getenv('SC_TEST_MODE')!=='1')exit(1);
+$_SERVER['HTTPS']='on';$_SERVER['REQUEST_METHOD']='GET';
+require __DIR__.'/../webapp/private/bootstrap.php';
+require __DIR__.'/../webapp/private/schedule.php';
+require __DIR__.'/../webapp/private/youtube.php';
+if($cfg['db_name']!=='streamcontrol_test')throw new RuntimeException('Only CI test database');
+ensureYoutubeSchema();
+if($argv[1]==='template'){
+    $aid=$argv[2];if(!scheduleId($aid))exit(1);
+    q('INSERT IGNORE INTO sc_yt_channels(id,title,refresh_secret) VALUES(?,?,?)',['UC_fixture','Canale test',ytSeal('mock-credential')]);
+    $tid=randomToken(16);
+    q('INSERT INTO sc_yt_templates(id,label,channel_id,agent_id,profile_name,stream_id,default_title,description,privacy,made_for_kids,dvr) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [$tid,'Modello test','UC_fixture',$aid,'Offline <profile>','stream_fixture','Messa test','Descrizione','private',0,1]);
+    echo $tid;
+}elseif($argv[1]==='ready'){
+    $id=$argv[2];if(!scheduleId($id))exit(1);
+    $r=q('SELECT agent_id FROM sc_schedule_events WHERE id=?',[$id])->fetch();
+    if(!$r)exit(1);
+    ytReady($id,$r['agent_id'],'ready');
+}else exit(1);

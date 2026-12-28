@@ -53,3 +53,5 @@
 @media(max-width:480px){.schedule-form,.schedule-filters{grid-template-columns:1fr}}
 
 .schedule-weekdays{border:1px solid #35465c;border-radius:8px;display:flex;flex-wrap:wrap;gap:14px;padding:12px}.schedule-weekdays legend{font-size:.85rem;color:#a4b3c5}.schedule-weekdays label{margin:0}
+
+.yt-thumb{display:block;width:180px;max-width:100%;height:auto;border-radius:8px;margin-top:8px;border:1px solid #34465e}.schedule-form textarea{width:100%;background:#101b28;color:#e9f1fb;border:1px solid #34465e;border-radius:8px;padding:10px;font:inherit;resize:vertical}.schedule-form input[type=file]{max-width:100%}

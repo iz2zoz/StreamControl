@@ -9,7 +9,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>StreamControl.Agent</AssemblyName>
     <RootNamespace>StreamControl.Agent</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <PublishTrimmed>false</PublishTrimmed>
     <Company>IZ2ZOZ</Company>
     <Product>StreamControl Agent</Product>
