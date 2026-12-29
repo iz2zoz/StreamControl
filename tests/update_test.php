@@ -16,3 +16,18 @@ rejectUpdate(fn()=>updManifest($sign(array_replace($manifest,['repository'=>'oth
 rejectUpdate(fn()=>updKey('-----BEGIN PRIVATE KEY-----'),'private key rejected');
 confirmTest(updNewer('0.10.0','0.9.9')&&!updNewer('0.9.9','0.10.0')&&!updNewer('0.10.0','0.10.0'),'strict version increase');
 confirmTest(updTrustedUrl('https://release-assets.githubusercontent.com/a')&&!updTrustedUrl('https://github.com.example.com/a')&&!updTrustedUrl('http://github.com/a'),'HTTPS download allowlist');
+
+$now=1700000000;
+$catalog=['version'=>'0.10.2','fingerprint'=>str_repeat('a',64)];
+$agent=['version'=>'0.10.1','mode'=>'manual','fingerprint'=>str_repeat('a',64),'seen_at'=>$now-10,'ready'=>0];
+confirmTest(updEligibility($agent,$catalog,$now)==='eligible'&&updEligible($agent,$catalog,$now),'compatible agent may queue even if currently busy');
+confirmTest(updEligibility(array_replace($agent,['version'=>'0.10.2']),$catalog,$now)==='current','same version not queued');
+confirmTest(updEligibility(array_replace($agent,['version'=>'0.10.3']),$catalog,$now)==='ahead','local newer version distinguished');
+confirmTest(updEligibility(array_replace($agent,['seen_at'=>$now-151]),$catalog,$now)==='stale','stale agent distinguished');
+confirmTest(updEligibility(array_replace($agent,['fingerprint'=>null]),$catalog,$now)==='key_missing','missing agent key distinguished');
+confirmTest(updEligibility(array_replace($agent,['fingerprint'=>str_repeat('b',64)]),$catalog,$now)==='key_mismatch','wrong agent key distinguished');
+confirmTest(updEligibility(array_replace($agent,['mode'=>'notify']),$catalog,$now)==='policy','local consent required');
+confirmTest(updEligibility(['version'=>null],$catalog,$now)==='unreported','legacy agent distinguished');
+confirmTest(updEligibility($agent,['version'=>null],$now)==='no_release','no release distinguished');
+confirmTest(updShownState(['state'=>'queued','expires_at'=>$now-1],$now)==='expired'&&updShownState(['state'=>'queued','expires_at'=>$now+1],$now)==='queued','queue expiration visible without writes');
+confirmTest(updShownState(['state'=>'installing','claimed_at'=>$now-1800],$now)==='unknown','missing installation receipt visible without cron');

@@ -2,9 +2,12 @@
 declare(strict_types=1);
 const UPDATE_REPO='iz2zoz/StreamControl';
 const UPDATE_MODES=['off'=>'Disattivati','notify'=>'Solo notifica','manual'=>'Su comando','auto'=>'Automatici'];
-const UPDATE_REASONS=['policy'=>'Solo consultazione / disattivato','installation'=>'Installazione standard o chiave assente','window'=>'Fuori finestra','busy'=>'Agent occupato','schedule'=>'Palinsesto non sicuro','obs'=>'OBS non chiuso o non verificato','ready'=>'Pronto'];
+const UPDATE_REASONS=['policy'=>'Solo consultazione / disattivato','installation'=>'Installazione Inno non verificata o chiave assente','window'=>'Fuori finestra','busy'=>'Agent occupato','schedule'=>'Palinsesto non sicuro','obs'=>'OBS non chiuso o non verificato','ready'=>'Pronto'];
 const UPDATE_STATES=['queued'=>'In attesa','installing'=>'Installazione in corso','success'=>'Verificato','failed'=>'Non applicato','rolled_back'=>'Ripristinato','expired'=>'Scaduto','canceled'=>'Annullato','unknown'=>'Esito non ricevuto'];
 const UPDATE_CODES=['verified','helper','unsafe','parent_busy','backup','installer','probe','rollback','manual_recovery','changed','timeout'];
+const UPDATE_CODE_LABELS=['verified'=>'Nuova versione verificata','helper'=>'Avvio updater non riuscito','unsafe'=>'Condizioni di sicurezza cambiate','parent_busy'=>'Agent precedente ancora in esecuzione','backup'=>'Backup non riuscito','installer'=>'Installazione non riuscita','probe'=>'Verifica di avvio non riuscita','rollback'=>'Ripristino dei binari','manual_recovery'=>'Intervento manuale necessario','changed'=>'Versione o autorizzazione cambiata','timeout'=>'Tempo scaduto / esito non ricevuto'];
+const UPDATE_SERVER_REASONS=['ready'=>'Condizioni centrali soddisfatte','obs_missing'=>'Stato OBS non ricevuto','obs_open'=>'OBS non risulta chiuso','obs_stale'=>'Stato OBS non recente','obs_pending'=>'Comando OBS in attesa','event_near'=>'Evento in corso o preparazione entro 30 minuti','override'=>'Override attivo','override_pending'=>'Comando override in attesa','schedule_missing'=>'Palinsesto non ancora sincronizzato','schedule_revision'=>'Revisione del palinsesto non confermata','schedule_stale'=>'Sincronizzazione del palinsesto non recente'];
+const UPDATE_ELIGIBILITY_LABELS=['unreported'=>'Nessun contatto aggiornamenti','stale'=>'Contatto non recente','no_release'=>'Nessuna release verificata','current'=>'Versione aggiornata','ahead'=>'Versione locale più recente','key_missing'=>'Chiave pubblica assente','key_mismatch'=>'Chiave diversa dal catalogo','policy'=>'Installazione remota non consentita','eligible'=>'Aggiornamento disponibile'];
 function ensureUpdateSchema(): void {
     global $db;
     $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_update_catalog','sc_update_agents','sc_update_jobs')")->fetchColumn();
@@ -90,9 +93,25 @@ function updExpire(int $now): void {
 function updPending(string $agent): array|false {
     return q("SELECT * FROM sc_update_jobs WHERE agent_id=? AND state IN ('queued','installing') ORDER BY requested_at DESC,id DESC LIMIT 1",[$agent])->fetch();
 }
-function updEligible(array $a,array $catalog,int $now): bool {
-    return $catalog['fingerprint']!==null&&$a['fingerprint']===$catalog['fingerprint']&&in_array($a['mode'],['manual','auto'],true)&&
-        (int)$a['seen_at']>=$now-150&&updNewer($catalog['version']??'',$a['version']);
+// Compatibility is distinct from readiness: an eligible request may wait safely.
+function updEligibility(array $a,array $catalog,int $now): string {
+    if(!updVersion($a['version']??null))return 'unreported';
+    if((int)($a['seen_at']??0)<$now-150)return 'stale';
+    if(!updVersion($catalog['version']??null))return 'no_release';
+    if($a['version']===$catalog['version'])return 'current';
+    if(updNewer($a['version'],$catalog['version']))return 'ahead';
+    if(empty($a['fingerprint'])||empty($catalog['fingerprint']))return 'key_missing';
+    if($a['fingerprint']!==$catalog['fingerprint'])return 'key_mismatch';
+    if(!in_array($a['mode']??null,['manual','auto'],true))return 'policy';
+    return 'eligible';
+}
+function updEligible(array $a,array $catalog,int $now): bool {return updEligibility($a,$catalog,$now)==='eligible';}
+// A read-only view of expiration also works if all agents and cron are offline.
+// Actual state transitions are still performed transactionally by updExpire().
+function updShownState(array $j,int $now): string {
+    if($j['state']==='queued'&&(int)$j['expires_at']<=$now)return 'expired';
+    if($j['state']==='installing'&&$j['claimed_at']!==null&&(int)$j['claimed_at']<=$now-1800)return 'unknown';
+    return $j['state'];
 }
 function updQueue(string $agent,array $m,?array $actor,int $now): string {
     $id=randomToken(16);
@@ -106,16 +125,24 @@ function updActorValid(array $j): bool {
     $u=q('SELECT role,enabled,reset_required,auth_version FROM sc_users WHERE id=?',[$j['actor_id']])->fetch();
     return $u&&$u['role']==='admin'&&$u['enabled']&&!$u['reset_required']&&(string)$u['auth_version']===(string)$j['actor_version'];
 }
-function updServerSafe(string $id,int $now): bool {
+// One common central gate for offer, claim and the read-only dashboard diagnosis.
+function updServerReadiness(string $id,int $now): string {
     $obs=q('SELECT state,recording,updated_at FROM sc_obs_status WHERE agent_id=?',[$id])->fetch();
-    if(!$obs||$obs['state']!=='closed'||$obs['recording']||strtotime($obs['updated_at'].' UTC')<$now-35||obsPending($id))return false;
-    if(q('SELECT id FROM sc_schedule_events WHERE agent_id=? AND canceled=0 AND prepare_at<=? AND close_at>=? LIMIT 1',[$id,$now+1800,$now-60])->fetchColumn())return false;
+    if(!$obs)return 'obs_missing';
+    if($obs['state']!=='closed'||$obs['recording'])return 'obs_open';
+    if(!is_string($obs['updated_at'])||strtotime($obs['updated_at'].' UTC')<$now-35)return 'obs_stale';
+    if(obsPending($id))return 'obs_pending';
+    if(q('SELECT id FROM sc_schedule_events WHERE agent_id=? AND canceled=0 AND prepare_at<=? AND close_at>=? LIMIT 1',[$id,$now+1800,$now-60])->fetchColumn())return 'event_near';
     $over=q('SELECT current_json FROM sc_override_state WHERE agent_id=?',[$id])->fetchColumn();
-    if($over!==false&&$over!==null)return false;
-    if(q("SELECT id FROM sc_override_commands WHERE agent_id=? AND status IN ('queued','dispatched') AND expires_at>? LIMIT 1",[$id,$now])->fetchColumn())return false;
+    if($over!==false&&$over!==null)return 'override';
+    if(q("SELECT id FROM sc_override_commands WHERE agent_id=? AND status IN ('queued','dispatched') AND expires_at>? LIMIT 1",[$id,$now])->fetchColumn())return 'override_pending';
     $sync=q('SELECT synced_at,revision,ack_revision FROM sc_schedule_state WHERE agent_id=?',[$id])->fetch();
-    return $sync&&$sync['ack_revision']!==null&&(string)$sync['ack_revision']===(string)$sync['revision']&&is_string($sync['synced_at'])&&strtotime($sync['synced_at'].' UTC')>=$now-75;
+    if(!$sync||!is_string($sync['synced_at']))return 'schedule_missing';
+    if($sync['ack_revision']===null||(string)$sync['ack_revision']!==(string)$sync['revision'])return 'schedule_revision';
+    if(strtotime($sync['synced_at'].' UTC')<$now-75)return 'schedule_stale';
+    return 'ready';
 }
+function updServerSafe(string $id,int $now): bool {return updServerReadiness($id,$now)==='ready';}
 // Periodic independent catalog check, opt-in. Failure never replaces the last verified release.
 function updRefreshCron(): void {
     global $db;

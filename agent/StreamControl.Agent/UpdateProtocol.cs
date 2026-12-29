@@ -97,3 +97,30 @@ internal static class UpdateProtocol
         if(file.Length!=m.Size||!string.Equals(Convert.ToHexString(SHA256.HashData(file)),m.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Hash pacchetto non valido.");
     }
 }
+
+
+// Only known status codes are rendered; no raw server response enters the report.
+internal static class UpdateDiagnosticLabels
+{
+    internal static string? Server(string? code)=>code switch{
+        null=>null,"ready"=>"Condizioni centrali soddisfatte.",
+        "obs_missing"=>"Server: stato OBS non ricevuto.",
+        "obs_open"=>"Server: OBS non risulta chiuso.",
+        "obs_stale"=>"Server: stato OBS non recente.",
+        "obs_pending"=>"Server: comando OBS in attesa.",
+        "event_near"=>"Server: evento in corso o preparazione entro 30 minuti.",
+        "override"=>"Server: override attivo.",
+        "override_pending"=>"Server: comando override in attesa.",
+        "schedule_missing"=>"Server: palinsesto non ancora sincronizzato.",
+        "schedule_revision"=>"Server: revisione del palinsesto non confermata.",
+        "schedule_stale"=>"Server: sincronizzazione del palinsesto non recente.",
+        _=>"Verifica centrale non riconosciuta."
+    };
+    internal static string Mode(string? mode)=>mode switch{
+        "off"=>"Disattivati","notify"=>"Solo notifica","manual"=>"Su comando amministratore","auto"=>"Automatici in manutenzione",_=>"Non riconosciuta"
+    };
+    internal static string Obs(string? state)=>state switch{
+        "unconfigured"=>"Non configurato","closed"=>"Chiuso","ready"=>"Pronto","streaming"=>"In streaming","reconnecting"=>"Riconnessione",
+        "unreachable"=>"Aperto / WebSocket non raggiungibile","blocked"=>"Controllo non disponibile","busy"=>"Operazione in corso",_=>"Non riconosciuto"
+    };
+}

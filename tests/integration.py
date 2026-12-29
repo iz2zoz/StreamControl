@@ -861,14 +861,25 @@ with tempfile.TemporaryDirectory() as td:
         return json.loads(update_agent.req(endpoint,200,body={**report,**values},token=update_info["token"]))
     require(check_update()["envelope"]==env,"agent receives signed manifest unchanged")
     submit(owner,updates_url,"queue",agent=update_info["agent_id"])
-    job=check_update()["job_id"]
-    require(job is not None,"administrator request bound to regia")
-    require(check_update(claim=job)["approved"] is False,"claim without recent OBS and scheduler blocked")
+    queue_html=owner.req(updates_url,200)
+    job=re.search(r'name="job" value="([a-f0-9]{32})"',queue_html)[1]
+    require("Stato OBS non ricevuto" in queue_html,"dashboard explains missing central OBS status")
+    preflight=check_update()
+    require(preflight["job_id"] is None and preflight["server_reason"]=="obs_missing","download offer blocked without recent OBS and scheduler")
+    require(check_update(claim=job)["approved"] is False,"claim without readiness blocked")
+    obs_beat(update_agent,update_info,state="ready",recording=False,safe=True)
+    require(check_update()["server_reason"]=="obs_open" and check_update()["job_id"] is None,"OBS open withholds offer")
     obs_beat(update_agent,update_info,state="closed",recording=False,safe=False)
+    require(check_update()["server_reason"] in ("schedule_missing","schedule_revision"),"closed OBS alone is insufficient")
     su={"agent_id":update_info["agent_id"],"revision":-1,"day":0,"enabled":False,"results":[]}
     sr=json.loads(update_agent.req("/schedule_api.php",200,body=su,token=update_info["token"]))
     su.update(revision=sr["revision"],day=sr["day"])
     update_agent.req("/schedule_api.php",200,body=su,token=update_info["token"])
+    offer=check_update()
+    require(offer["job_id"]==job and offer["server_reason"]=="ready","fresh OBS and acknowledged schedule authorize download offer")
+    obs_beat(update_agent,update_info,state="ready",recording=False,safe=True)
+    require(check_update(claim=job)["approved"] is False,"claim rechecks central conditions after offer")
+    obs_beat(update_agent,update_info,state="closed",recording=False,safe=False)
     require(check_update(claim=job)["approved"] is True,"fresh closed OBS and acknowledged schedule authorize claim")
     require(check_update(claim=job)["approved"] is False,"claim cannot be repeated")
     receipt={"id":job,"agent_id":update_info["agent_id"],"outcome":"success","code":"verified"}

@@ -12,12 +12,16 @@ internal sealed record UpdateReply(
     [property:JsonPropertyName("job_id")] string? JobId,
     [property:JsonPropertyName("approved")] bool Approved,
     [property:JsonPropertyName("receipt_ack")] string? ReceiptAck,
-    [property:JsonPropertyName("server_at")] long ServerAt);
+    [property:JsonPropertyName("server_at")] long ServerAt,
+    [property:JsonPropertyName("server_reason")] string? ServerReason=null);
 public partial class MainWindow
 {
     private readonly DispatcherTimer _updateTimer=new(){Interval=TimeSpan.FromSeconds(47)};
     private UpdatePreferences _updatePrefs=new();
     private bool _updateBusy;
+    private DateTimeOffset? _lastUpdateContactUtc;
+    private string? _verifiedReleaseVersion,_lastServerUpdateReason;
+    private sealed record UpdateGateStatus(string Reason,string Detail);
     private static readonly string[] UpdateModes=["off","notify","manual","auto"];
     private void InitializeUpdates()
     {
@@ -57,24 +61,41 @@ public partial class MainWindow
             if((next.PublicKey!=_updatePrefs.PublicKey||next.Mode!=_updatePrefs.Mode)&&next.Mode!="off"&&MessageBox.Show(this,
                 "Fidarsi della chiave pubblica indicata e della modalità selezionata? Verifica l'impronta con la chiave di release ottenuta da una fonte fidata. Gli aggiornamenti installano codice con i permessi di questo utente.",
                 "Aggiornamenti agent",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
-            UpdateProtocol.Save(Path.Combine(UpdateProtocol.DataRoot,"preferences.json"),next);_updatePrefs=next;
+            UpdateProtocol.Save(Path.Combine(UpdateProtocol.DataRoot,"preferences.json"),next);
+            if(next.PublicKey!=_updatePrefs.PublicKey){_verifiedReleaseVersion=null;_lastServerUpdateReason=null;}
+            _updatePrefs=next;
             UpdateFingerprintText.Text=UpdateKeyStatus();UpdateStatusText.Text="Impostazioni salvate.";
             _=CheckUpdatesAsync();
         }catch{UpdateStatusText.Text="Impossibile salvare le impostazioni aggiornamenti. Verifica i permessi della cartella dati.";}
     }
     private async void CheckUpdate_Click(object sender,RoutedEventArgs e)=>await CheckUpdatesAsync();
-    private string UpdateReadiness()
+    private string UpdateReadiness()=>UpdateGate().Reason;
+    // The report and update handshake use the same local gate.
+    private UpdateGateStatus UpdateGate()
     {
-        if(_updatePrefs.Mode is not ("manual" or "auto"))return "policy";
-        if(_updatePrefs.PublicKey.Length==0||!UpdateInstallation.TryResolve(Environment.ProcessPath,out _,out _))return "installation";
-        if(_updatePrefs.Mode=="auto"&&!UpdateProtocol.InWindow(_updatePrefs,DateTime.Now))return "window";
-        if(_closed||_blocked||_credentials is null||_failures>0||_busy||_obsBusy||_scheduleActionBusy||_scheduleSyncing||_obsResult is not null||_obsProbeTask is {IsCompleted:false})return "busy";
+        if(_updatePrefs.Mode is not ("manual" or "auto"))return new("policy","Installazione remota non consentita dalla modalità locale.");
+        if(_updatePrefs.PublicKey.Length==0)return new("installation","Chiave pubblica di firma assente.");
+        if(!UpdateInstallation.TryResolve(Environment.ProcessPath,out _,out var diagnostic))return new("installation",diagnostic);
+        if(_updatePrefs.Mode=="auto"&&!UpdateProtocol.InWindow(_updatePrefs,DateTime.Now))return new("window","Fuori dalla finestra di manutenzione o meno di 15 minuti alla fine.");
+        if(_closed)return new("busy","Agent in chiusura.");
+        if(_blocked)return new("busy","Associazione non autorizzata.");
+        if(_credentials is null)return new("busy","Regia non associata.");
+        if(_failures>0)return new("busy","Connessione centrale in errore.");
+        if(_busy||_obsBusy||_scheduleActionBusy||_scheduleSyncing||_obsResult is not null||_obsProbeTask is {IsCompleted:false})
+            return new("busy","Heartbeat, OBS o scheduler occupato; attendere il prossimo controllo.");
         var now=UtcNow();
-        if(_scheduleFault||_scheduleRevoked||!_scheduleClockOk||_scheduleStore is null||!ScheduleRules.LeaseValid(_schedule,now)||now-_schedule.LastSync>65)return "schedule";
-        if(_schedule.Override is not null||ScheduleReserved||_schedule.Plan.Concat(_schedule.Waiting).Any(e=>!e.Canceled&&e.PrepareAt<=now+1800&&e.CloseAt>=now-60))return "schedule";
-        // Require a freshly observed, actually closed OBS, even in manual mode.
-        if(_obsSnapshot.State!="closed"||_obsObserved==0||Stopwatch.GetElapsedTime(_obsObserved)>TimeSpan.FromSeconds(10))return "obs";
-        return "ready";
+        if(_scheduleFault||_scheduleStore is null)return new("schedule","Cache SQLite non disponibile o in errore.");
+        if(_scheduleRevoked)return new("schedule","Palinsesto non autorizzato.");
+        if(!_scheduleClockOk)return new("schedule","Orologio locale non allineato al server.");
+        if(!ScheduleRules.LeaseValid(_schedule,now))return new("schedule","Validità del palinsesto scaduta o non verificata.");
+        if(now-_schedule.LastSync>65)return new("schedule","Ultima sincronizzazione del palinsesto oltre 65 secondi.");
+        if(_schedule.Override is not null)return new("schedule","Override attivo.");
+        if(ScheduleReserved)return new("schedule","Regia riservata allo scheduler.");
+        if(_schedule.Plan.Concat(_schedule.Waiting).Any(e=>!e.Canceled&&e.PrepareAt<=now+1800&&e.CloseAt>=now-60))
+            return new("schedule","Evento in corso o preparazione entro 30 minuti.");
+        if(_obsSnapshot.State!="closed")return new("obs","OBS non risulta chiuso.");
+        if(_obsObserved==0||Stopwatch.GetElapsedTime(_obsObserved)>TimeSpan.FromSeconds(10))return new("obs","Stato OBS non osservato negli ultimi 10 secondi.");
+        return new("ready","Condizioni locali soddisfatte (da verificare nuovamente prima dell'installazione).");
     }
     private UpdateReceipt? LocalReceipt(Credentials c)
     {
@@ -86,19 +107,19 @@ public partial class MainWindow
         _updateBusy=true;var credentials=_credentials;var prefs=_updatePrefs;
         string? folder=null,claimedId=null;bool launched=false,created=false,handedOff=false;
         try{
-            string reason=UpdateReadiness();
+            var gate=UpdateGate();string reason=gate.Reason;
             var receipt=LocalReceipt(credentials);
             var reply=await _api.UpdateAsync(credentials,prefs,reason,receipt,null,_stop.Token);
             if(_closed||!ReferenceEquals(credentials,_credentials)||!ReferenceEquals(prefs,_updatePrefs))return;
+            _lastUpdateContactUtc=DateTimeOffset.UtcNow;_verifiedReleaseVersion=null;_lastServerUpdateReason=UpdateDiagnosticLabels.Server(reply.ServerReason);
             if(receipt is not null&&reply.ReceiptAck==receipt.Id){try{File.Delete(UpdateProtocol.ReceiptPath);}catch{}}
             if(reply.Envelope is null){UpdateStatusText.Text="Nessuna release pubblicata nel catalogo centrale.";return;}
             if(prefs.PublicKey.Length==0){UpdateStatusText.Text="Release disponibile nel catalogo; configura la chiave pubblica per verificarla.";return;}
-            var manifest=UpdateProtocol.Verify(reply.Envelope,prefs.PublicKey);
+            var manifest=UpdateProtocol.Verify(reply.Envelope,prefs.PublicKey);_verifiedReleaseVersion=manifest.Version;
             if(!UpdateProtocol.Newer(manifest.Version,AgentApi.Version)){UpdateStatusText.Text="Versione corrente: "+AgentApi.Version+" · nessun aggiornamento.";return;}
-            UpdateStatusText.Text="Release verificata "+manifest.Version+" · "+(reason switch {
-                "policy"=>"solo consultazione / disattivati","installation"=>"installazione non compatibile",
-                "window"=>"fuori finestra manutenzione","busy"=>"agent occupato","schedule"=>"palinsesto non sicuro",
-                "obs"=>"OBS non chiuso o non verificato","ready"=>"in attesa di autorizzazione",_=>"non disponibile"});
+            UpdateStatusText.Text="Release verificata "+manifest.Version+" · "+
+                (reason=="ready"&&reply.ServerReason is not null&&reply.ServerReason!="ready"
+                    ?(_lastServerUpdateReason??"Verifica centrale in attesa."):gate.Detail);
             if(!UpdateProtocol.Hex(reply.JobId,32)||reason!="ready"||UpdateReadiness()!="ready")return;
             if(!UpdateInstallation.TryResolve(Environment.ProcessPath,out var installation,out var diagnostic,true)){
                 UpdateStatusText.Text=diagnostic;return;
@@ -112,6 +133,10 @@ public partial class MainWindow
             // Last server authorization is short-lived, and the final check is local.
             var approval=await _api.UpdateAsync(credentials,prefs,"ready",null,id,_stop.Token);
             if(approval.Approved&&approval.JobId==id)claimedId=id;
+            else if(approval.ServerReason is not null){
+                _lastServerUpdateReason=UpdateDiagnosticLabels.Server(approval.ServerReason);
+                UpdateStatusText.Text=_lastServerUpdateReason??"Verifica centrale in attesa.";
+            }
             if(!approval.Approved||approval.JobId!=id||approval.Envelope!=reply.Envelope||Math.Abs(UtcNow()-approval.ServerAt)>5||
                 _closed||!ReferenceEquals(credentials,_credentials)||!ReferenceEquals(prefs,_updatePrefs)||UpdateReadiness()!="ready")return;
             if(!UpdateInstallation.TryResolve(Environment.ProcessPath,out var confirmedInstall,out var installError,true)||

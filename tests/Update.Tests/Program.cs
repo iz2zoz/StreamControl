@@ -69,3 +69,8 @@ if(OperatingSystem.IsWindows()){
         Require(UpdateInstallation.Same(actual.DirectoryPath,args[1]),"real Inno per-user registration in custom directory");
     }
 }
+
+Require(UpdateDiagnosticLabels.Server("schedule_revision")=="Server: revisione del palinsesto non confermata.","known central preflight message");
+Require(UpdateDiagnosticLabels.Server("untrusted response with secret")=="Verifica centrale non riconosciuta.","unknown server string never echoed");
+Require(UpdateDiagnosticLabels.Server(null) is null,"legacy server response supported");
+Require(UpdateDiagnosticLabels.Obs("arbitrary text")=="Non riconosciuto","report does not echo foreign OBS state");

@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     private Credentials? _credentials;
     private bool _busy, _closed, _blocked, _storeError;
     private int _failures;
+    private DateTimeOffset? _lastCentralContactUtc;
     private Preferences _preferences = new();
     private readonly bool _autoStarted;
     private Forms.NotifyIcon? _tray;
@@ -154,6 +155,7 @@ public partial class MainWindow : Window
     {
         if (_closed) return;
         int seconds = Math.Clamp(interval,3,300);
+        _lastCentralContactUtc=DateTimeOffset.UtcNow;
         SyncedText.Text = "Ultimo heartbeat: " + DateTimeOffset.Now.ToString("dd/MM/yyyy HH:mm:ss");
         ServerTimeText.Text = "Ora server: " + utc.UtcDateTime.ToString("dd/MM/yyyy HH:mm:ss") + " UTC";
         IntervalText.Text = $"Intervallo: {seconds} s";
@@ -169,6 +171,7 @@ public partial class MainWindow : Window
         try
         {
             CredentialStore.Delete(); _timer.Stop(); _credentials = null; OpenScheduleStore(); _multiviewActive=false; _obsResult=null; _detailsVersion=0; _audioWatchTick=0; _blocked = false; _storeError = false; _failures = 0;
+            _lastCentralContactUtc=null;_lastUpdateContactUtc=null;_verifiedReleaseVersion=null;_lastServerUpdateReason=null;
             LabelText.Text = "Regia: —"; SyncedText.Text = "Ultimo heartbeat: —"; ServerTimeText.Text = "Ora server: —"; IntervalText.Text = "Intervallo: —";
             SetStatus("Non associato","Generare un nuovo codice dalla dashboard.","#283849");
         }

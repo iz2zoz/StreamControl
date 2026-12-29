@@ -78,12 +78,12 @@ jobs:
           python3 tests/integration.py
       - name: Package webapp (tracked source files only)
         if: matrix.setup_mode == 'wizard'
-        run: git archive --format=zip -o StreamControl-webapp-0.10.1.zip HEAD webapp docs LICENSE README.md
+        run: git archive --format=zip -o StreamControl-webapp-0.10.2.zip HEAD webapp docs LICENSE README.md
       - uses: actions/upload-artifact@v4
         if: matrix.setup_mode == 'wizard'
         with:
-          name: StreamControl-webapp-0.10.1
-          path: StreamControl-webapp-0.10.1.zip
+          name: StreamControl-webapp-0.10.2
+          path: StreamControl-webapp-0.10.2.zip
           retention-days: 7
   windows:
     runs-on: windows-latest
@@ -127,11 +127,11 @@ jobs:
         run: ./scripts/test_installer.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: StreamControl-agent-portable-0.10.1-win-x64
+          name: StreamControl-agent-portable-0.10.2-win-x64
           path: dist/agent
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: StreamControl-agent-installer-0.10.1-win-x64
+          name: StreamControl-agent-installer-0.10.2-win-x64
           path: dist/installer/*.exe
           retention-days: 7

@@ -51,15 +51,16 @@ try{
        !q('SELECT id FROM sc_update_jobs WHERE agent_id=? AND manifest_hash=? LIMIT 1',[$id,$m['hash']])->fetchColumn()){
         updQueue($id,$m,null,$now);$j=updPending($id);
     }
-    $approved=false;$offer=null;
+    $approved=false;$offer=null;$serverReason=null;
     if($j&&$j['state']==='queued'&&$eligible&&$ready){
-        if($claim===null)$offer=$j['id'];
-        elseif($claim===$j['id']&&updServerSafe($id,$now)){
+        $serverReason=updServerReadiness($id,$now);
+        if($claim===null&&$serverReason==='ready')$offer=$j['id'];
+        elseif($claim===$j['id']&&$serverReason==='ready'){
             q("UPDATE sc_update_jobs SET state='installing',claimed_at=? WHERE id=? AND state='queued'",[$now,$j['id']]);
             q("UPDATE sc_obs_status SET state='busy',recording=0,safe_to_close=0,updated_at=UTC_TIMESTAMP() WHERE agent_id=?",[$id]);
             audit('agent:'.$id,'update.claimed',$j['id']);$approved=true;$offer=$j['id'];
         }
     }
     $db->commit();
-    updateReply(200,['agent_id'=>$id,'envelope'=>$m['envelope']??null,'job_id'=>$offer,'approved'=>$approved,'receipt_ack'=>$ack,'server_at'=>$now]);
+    updateReply(200,['agent_id'=>$id,'envelope'=>$m['envelope']??null,'job_id'=>$offer,'approved'=>$approved,'receipt_ack'=>$ack,'server_at'=>$now,'server_reason'=>$serverReason]);
 }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}

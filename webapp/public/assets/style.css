@@ -226,3 +226,5 @@ form.switch-select-regie:not(.inline):not(.logout)>button:not(.ghost){width:auto
 .switch-audio-controls button {width:100%;white-space:normal;min-height:42px}
 
 .update-fingerprint{overflow-wrap:anywhere}
+
+.update-table td{vertical-align:top;white-space:normal}.update-preflight{min-width:210px}.update-preflight .badge{white-space:normal;max-width:100%;margin-bottom:4px}.update-preflight small{display:block;color:var(--muted)}.update-table td .setup-actions{margin-top:5px}.update-table small{line-height:1.55}
