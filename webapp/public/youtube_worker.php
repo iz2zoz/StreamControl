@@ -11,6 +11,7 @@ require dirname(__DIR__).'/private/alerts.php';
 require dirname(__DIR__).'/private/youtube.php';
 require dirname(__DIR__).'/private/updates.php';
 require dirname(__DIR__).'/private/reports.php';
+require dirname(__DIR__).'/private/maintenance.php';
 header('Content-Type: application/json; charset=utf-8');
 if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit('{"error":"method"}');}
 if(!$isCli){
@@ -32,4 +33,5 @@ catch(DomainException $e){if($status===200)$status=409;$reply['alerts_error']=$e
 catch(Throwable $e){if($status===200)$status=500;$reply['alerts_error']='monitor_error';$reply['alerts_diagnostic']=alDiagnostic($e,'cron');}
 try{updRefreshCron();}catch(Throwable $e){error_log('StreamControl update catalog: '.get_class($e));}
 try{$reply['reports']=reportMaintenance();}catch(Throwable $e){reportFailure($e);$reply['reports_error']='report_error';}
+try{ensureMaintenanceSchema();$reply['audit_cleaned']=auditCleanup(time());}catch(Throwable $e){error_log('StreamControl maintenance: '.get_class($e));$reply['maintenance_error']='cleanup_error';}
 http_response_code($status);echo json_encode($reply,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

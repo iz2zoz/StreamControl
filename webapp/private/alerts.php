@@ -36,8 +36,8 @@ function alDiagnostic(Throwable $e,string $fallback='manual'): string {
 
 function ensureAlertsSchema(): void {
     global $db;
-    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_alert_settings','sc_alert_rules','sc_alert_incidents','sc_alert_outbox')")->fetchColumn();
-    if($n!==4)foreach(explode(';',(string)file_get_contents(__DIR__.'/alerts_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
+    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_alert_settings','sc_alert_rules','sc_alert_incidents','sc_alert_outbox','sc_alert_ack')")->fetchColumn();
+    if($n!==5)foreach(explode(';',(string)file_get_contents(__DIR__.'/alerts_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
     q('INSERT IGNORE INTO sc_alert_settings(id,created_at) VALUES(1,?)',[time()]);
 }
 function alSettings(): array {return q('SELECT * FROM sc_alert_settings WHERE id=1')->fetch();}
@@ -100,6 +100,7 @@ function alSignals(array $settings,int $now,bool $cron=false): array {
     return $signals;
 }
 function alQueue(array $incident,string $transition,array $settings,array $rules,int $now): void {
+    if(q('SELECT incident_id FROM sc_alert_ack WHERE incident_id=?',[$incident['id']])->fetchColumn())return;
     $rule=alRule($rules,$incident['agent_id'],$incident['kind']);
     foreach(['telegram','email'] as $channel){
         if(!$rule['monitor']||!$rule[$channel]||!alChannelEnabled($settings,$channel))continue;
@@ -187,7 +188,7 @@ function alDispatch(array $settings,array $rules,int $now): array {
             $ev=q('SELECT revision,agent_id,canceled FROM sc_schedule_events WHERE id=?',[$i['event_id']])->fetch();
             $obsolete=!$ev||$ev['canceled']||$ev['agent_id']!==$i['agent_id']||$i['active_key']!==alKey($i['kind'],$i['agent_id'],$i['event_id'],(int)$ev['revision']);
         }
-        if($obsolete||(int)$i['config_version']!==(int)$settings['config_version']||!$rule['monitor']||!$rule[$ch]||!alChannelEnabled($settings,$ch)
+        if($obsolete||q('SELECT incident_id FROM sc_alert_ack WHERE incident_id=?',[$i['id']])->fetchColumn()||(int)$i['config_version']!==(int)$settings['config_version']||!$rule['monitor']||!$rule[$ch]||!alChannelEnabled($settings,$ch)
             ||($i['transition']==='opened'&&$i['active_key']===null)
             ||($i['agent_id']!==null&&!q('SELECT id FROM sc_agents WHERE id=? AND revoked_at IS NULL',[$i['agent_id']])->fetchColumn())){
             q("UPDATE sc_alert_outbox SET status='skipped',updated_at=? WHERE id=?",[$now,$id]);$counts['skipped']++;continue;
@@ -218,7 +219,7 @@ function alRun(bool $cron,int $now=0): array {
                 $result=alStage('incidents',static fn()=>alReconcile($signals,$settings,$rules,$now));
                 q('UPDATE sc_alert_settings SET last_scan=?,last_cron=IF(?=1,?,last_cron) WHERE id=1',[$now,(int)$cron,$now]);
                 // Retain closed history for 90 days; never purge open incidents.
-                q('DELETE FROM sc_alert_incidents WHERE resolved_at<?',[$now-90*86400]);
+                q("DELETE FROM sc_alert_incidents WHERE resolved_at<? AND NOT EXISTS(SELECT 1 FROM sc_alert_outbox n WHERE n.incident_id=sc_alert_incidents.id AND n.status IN ('queued','sending')) ORDER BY id LIMIT 500",[$now-90*86400]);
                 $db->commit();
                 return $result;
             }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
@@ -230,10 +231,33 @@ function alRun(bool $cron,int $now=0): array {
 }
 function alSummary(int $now): array {
     $s=alSettings();
-    $open=q("SELECT kind,COUNT(*) n FROM sc_alert_incidents WHERE active_key IS NOT NULL GROUP BY kind")->fetchAll();
+    $open=q("SELECT kind,COUNT(*) n FROM sc_alert_incidents WHERE active_key IS NOT NULL AND NOT EXISTS(SELECT 1 FROM sc_alert_ack k WHERE k.incident_id=sc_alert_incidents.id) GROUP BY kind")->fetchAll();
     $count=0;$critical=0;foreach($open as $r){$count+=(int)$r['n'];if((ALERT_KINDS[$r['kind']][1]??'')==='critical')$critical+=(int)$r['n'];}
     $pending=(int)q("SELECT COUNT(*) FROM sc_alert_outbox WHERE status IN ('queued','sending')")->fetchColumn();
-    $deliveryErrors=(int)q("SELECT COUNT(*) FROM sc_alert_outbox WHERE status IN ('failed','uncertain') AND updated_at>=?",[$now-86400])->fetchColumn();
+    $deliveryErrors=(int)q("SELECT COUNT(*) FROM sc_alert_outbox WHERE status IN ('failed','uncertain') AND updated_at>=? AND NOT EXISTS(SELECT 1 FROM sc_alert_ack k WHERE k.incident_id=sc_alert_outbox.incident_id)",[$now-86400])->fetchColumn();
     return ['open'=>$count,'critical'=>$critical,'late'=>alCronLate($s,$now),'last_scan'=>$s['last_scan'],'last_cron'=>$s['last_cron'],
         'pending'=>$pending,'delivery_errors'=>$deliveryErrors];
+}
+
+// Only historical event alarms can be acknowledged without a verified new
+// sample. Keep the active key internally to prevent reopening the same fault
+// every cron pass. Live, offline and cron alarms are never silenced.
+function alCanAcknowledge(array $i,int $now): bool {
+    if($i['active_key']===null||$i['event_id']===null||!in_array($i['kind'],['prepare_failed','start_failed','youtube_error'],true))return false;
+    $e=q('SELECT * FROM sc_schedule_events WHERE id=? AND agent_id=?',[$i['event_id'],$i['agent_id']])->fetch();
+    if(!$e||!schedulePast($e,$now))return false;
+    $o=overrideDecode(overrideState($e['agent_id'])['current_json']??null);
+    if($o&&$o['event_id']===$e['id'])return false;
+    return !q("SELECT id FROM sc_override_commands WHERE event_id=? AND status='queued' AND expires_at>?",[$e['id'],$now])->fetchColumn();
+}
+function alAcknowledge(string $id,int $now): bool {
+    if(!preg_match('/^[0-9]{1,18}$/D',$id))throw new DomainException('Incidente non valido.');
+    $i=q('SELECT * FROM sc_alert_incidents WHERE id=? FOR UPDATE',[$id])->fetch();
+    if(!$i||!alCanAcknowledge($i,$now))throw new DomainException('Solo anomalie di eventi conclusi, senza override, possono essere chiuse manualmente. Per i guasti attivi esegui un nuovo controllo.');
+    $n=q('INSERT IGNORE INTO sc_alert_ack(incident_id,acknowledged_at) VALUES(?,?)',[$id,$now])->rowCount();
+    q("UPDATE sc_alert_outbox SET status='skipped',updated_at=? WHERE incident_id=? AND status='queued'",[$now,$id]);
+    return $n===1;
+}
+function alPurgeClosed(): int {
+    return q("DELETE FROM sc_alert_incidents WHERE active_key IS NULL AND NOT EXISTS(SELECT 1 FROM sc_alert_outbox n WHERE n.incident_id=sc_alert_incidents.id AND n.status IN ('queued','sending')) ORDER BY id LIMIT 1000")->rowCount();
 }

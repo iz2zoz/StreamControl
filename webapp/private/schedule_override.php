@@ -10,7 +10,8 @@ function overrideCurrent($v): ?array {
     if(!is_array($v)||!scheduleId($v['event_id']??null)||!is_int($v['revision']??null)||$v['revision']<1||$v['revision']>2147483647||
         !is_string($v['mode']??null)||!isset(OVERRIDE_MODES[$v['mode']])||!is_int($v['at']??null)||$v['at']<946684800||$v['at']>4102444800||
         !is_int($v['until']??null)||$v['until']<0||$v['until']>4102444800)return null;
-    return array_intersect_key($v,array_flip(['event_id','revision','mode','at','until']));
+    if(isset($v['shifted'])&&!is_bool($v['shifted']))return null;
+    return array_intersect_key($v,array_flip(['event_id','revision','mode','at','until','shifted']));
 }
 function overrideNormalize($v): ?array {
     if(!is_array($v)||!scheduleId($v['token']??null)||!is_bool($v['remote']??null)||!array_key_exists('current',$v)||!array_key_exists('receipt',$v))return null;
@@ -51,6 +52,48 @@ function overrideSync(string $agent,array $v,int $now,bool $planCurrent): ?array
     $c=q("SELECT c.* FROM sc_override_commands c JOIN sc_schedule_events e ON e.id=c.event_id AND e.agent_id=c.agent_id WHERE c.agent_id=? AND c.status='queued' AND c.expires_at>? AND e.canceled=0 AND e.revision=c.revision ORDER BY c.created_at,c.id LIMIT 1",[$agent,$now])->fetch();
     return $c?['id'=>$c['id'],'event_id'=>$c['event_id'],'revision'=>(int)$c['revision'],'expected'=>$c['expected_token'],'action'=>$c['action'],'minutes'=>(int)$c['minutes'],'expires_at'=>(int)$c['expires_at']]:null;
 }
+// Use exactly the same server-side availability checks for rendering and POST.
+// The agent still owns the final checks of clock, journal and OBS identity.
+function overrideAvailability(array $event,?array $state,array $phases,?array $job,?array $plan,bool $queued,string $agentVersion,int $now): array {
+    $id=$event['id'];$active=overrideDecode($state['current_json']??null);
+    $own=$active&&$active['event_id']===$id&&$active['revision']===(int)$event['revision'];
+    $all=static fn(string $reason)=>array_fill_keys(array_keys(OVERRIDE_ACTIONS),$reason);
+    if(!$state||strtotime($state['synced_at'].' UTC')<$now-20)return $all('Stato override non recente: sincronizza l’agent.');
+    if(empty($state['remote_enabled']))return $all('Abilita il consenso override remoto in Setup OBS dell’agent.');
+    if(!$plan||$plan['ack_revision']===null||(int)$plan['ack_revision']!==(int)$plan['revision']||!$plan['synced_at']||strtotime($plan['synced_at'].' UTC')<$now-20)
+        return $all('Palinsesto non ancora confermato dall’agent.');
+    if($event['canceled']||!empty($event['archived_at']))return $all('Evento annullato o rimosso.');
+    if($active&&!$own)return $all('La regia è riservata a un altro evento o revisione.');
+    if($queued)return $all('Una richiesta è già in attesa di conferma.');
+    if($own&&$active['mode']==='fault')return $all('Override in esito incerto: verifica OBS dalla macchina.');
+    if(isset($phases['stop'])||isset($phases['close']))return $all('Evento già terminato o con esiti definitivi: usa Riprogramma.');
+    $live=($phases['start']['outcome']??null)==='ok';
+    $unstarted=!isset($phases['start'])&&(!isset($phases['prepare'])||$phases['prepare']['outcome']==='ok');
+    if(!$live&&!$unstarted)return $all('Fasi precedenti non riuscite: verifica OBS e riprogramma l’evento.');
+    if(!$live&&!$own&&(int)$event['stop_at']<=$now)return $all('Evento scaduto: usa Riprogramma.');
+    $early=(int)$event['prepare_at']>$now+7200;
+    $inPlan=(int)$event['prepare_at']<=$now+30*86400;
+    $youtubeReady=!$job||($job['status']==='ready'&&!in_array($job['remote_status']??'', ['complete','revoked','missing'],true));
+    $start='';
+    if($live)$start='Streaming già avviato';
+    elseif(!$inPlan)$start='Evento oltre i 30 giorni sincronizzati';
+    elseif(!$youtubeReady)$start='Broadcast YouTube non pronto o concluso';
+    elseif(empty($plan['enabled']))$start='Abilita automazione AUTO sull’agent';
+    elseif($early&&version_compare($agentVersion,'0.12.1','<'))$start='Aggiorna l’agent alla 0.12.1 per anticipare più di due ore';
+    $hold=$live?'Streaming già avviato':(!$youtubeReady?'Broadcast YouTube non pronto':($early?'Sospensione disponibile nelle 2 ore prima della preparazione':''));
+    $resume=!$own?'Nessun override da ripristinare':(!$live&&!$youtubeReady?'Broadcast YouTube non pronto':(!$live&&(int)$event['prepare_at']<=$now&&empty($plan['enabled'])?'Abilita automazione AUTO sull’agent':''));
+    return ['hold'=>$hold,'start_now'=>$start,'stop_now'=>$live?'':'Streaming non avviato dallo scheduler','extend'=>!$live?'Streaming non avviato dallo scheduler':(!$youtubeReady?'Broadcast YouTube non pronto o concluso':''),'resume'=>$resume];
+}
+function overrideContext(array $event,int $now): array {
+    $agent=$event['agent_id'];$id=$event['id'];
+    $event['archived_at']=q('SELECT archived_at FROM sc_schedule_archive WHERE event_id=?',[$id])->fetchColumn()?:null;
+    $s=overrideState($agent);
+    $plan=q('SELECT * FROM sc_schedule_state WHERE agent_id=?',[$agent])->fetch()?:null;
+    $version=(string)q('SELECT agent_version FROM sc_agents WHERE id=?',[$agent])->fetchColumn();
+    $phases=array_column(q('SELECT * FROM sc_schedule_results WHERE event_id=? AND revision=?',[$id,$event['revision']])->fetchAll(),null,'phase');
+    $job=ytJob($id);$queued=(bool)q("SELECT id FROM sc_override_commands WHERE agent_id=? AND status='queued' AND expires_at>?",[$agent,$now])->fetchColumn();
+    return overrideAvailability($event,$s,$phases,$job,$plan,$queued,$version,$now);
+}
 function overrideQueue(array $event,array $actor,string $token,string $action,int $minutes,int $now): string {
     $agent=$event['agent_id'];$id=$event['id'];
     $s=overrideState($agent);
@@ -58,17 +101,23 @@ function overrideQueue(array $event,array $actor,string $token,string $action,in
     $active=overrideDecode($s['current_json']);
     if($active&&($active['event_id']!==$id||$active['revision']!==(int)$event['revision']))throw new DomainException('Override già attivo su un altro evento o revisione.');
     if($event['canceled']||!overrideActionValid($action,$minutes))throw new DomainException('Azione non valida.');
-    if(!$active&&((int)$event['prepare_at']>$now+7200||(int)$event['close_at']<$now-86400))throw new DomainException('Evento fuori dalla finestra di intervento.');
+    $availability=overrideContext($event,$now);
+    if($availability[$action]!=='')throw new DomainException($availability[$action]);
     $job=ytJob($id);
-    if($job&&in_array($action,['start_now','hold','resume','extend'],true)&&($job['status']!=='ready'||($action==='start_now'&&in_array($job['remote_status']??'', ['complete','revoked'],true))))throw new DomainException('Broadcast YouTube non pronto o già concluso.');
     // Check an overlapping *other machine* using the same linked YouTube stream.
     // Local scheduling also refuses overlapping ownership on the same agent.
     if($job&&in_array($action,['start_now','extend','resume'],true)){
         $template=ytTemplate($job['template_id']);
         if($template){
-            $until=max((int)$event['stop_at'],$now);
-            if($action==='start_now'||$action==='resume')$until+=max(0,$now-(int)$event['stream_at'])+180;
-            if($action==='extend')$until=$minutes===0?4102444800:max($until,(int)($active['until']??0))+$minutes*60;
+            $origin=q("SELECT observed_at FROM sc_schedule_results WHERE event_id=? AND revision=? AND phase='start' AND outcome='ok'",[$id,$event['revision']])->fetchColumn();
+            $duration=(int)$event['stop_at']-(int)$event['stream_at'];
+            $shifted=$origin!==false&&(!empty($active['shifted'])||(int)$origin<(int)$event['prepare_at']-7200);
+            $base=$shifted?(int)$origin+$duration:(int)$event['stop_at'];
+            $until=max($base,$now);
+            if($action==='start_now')$until=(int)$event['prepare_at']>$now+7200?$now+$duration+180:$until+max(0,$now-(int)$event['stream_at'])+180;
+            if($action==='resume'&&!$shifted)$until+=max(0,$now-(int)$event['stream_at'])+180;
+            if($action==='extend')$until=$minutes===0?4102444800:max($now,(int)(($active['until']??0)?:$base))+$minutes*60;
+            $until=min(4102444800,$until+max(60,(int)$event['close_at']-(int)$event['stop_at']));
             $others=q("SELECT e.id,e.prepare_at,e.close_at,os.current_json FROM sc_yt_jobs j JOIN sc_yt_templates t ON t.id=j.template_id JOIN sc_schedule_events e ON e.id=j.event_id LEFT JOIN sc_override_state os ON os.agent_id=e.agent_id WHERE t.channel_id=? AND t.stream_id=? AND e.agent_id<>? AND e.id<>? AND e.canceled=0 AND ((e.prepare_at<? AND e.close_at>?) OR os.current_json IS NOT NULL)",
                 [$template['channel_id'],$template['stream_id'],$agent,$id,$until+60,$now-60])->fetchAll();
             foreach($others as $other){

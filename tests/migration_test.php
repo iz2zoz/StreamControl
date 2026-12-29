@@ -290,3 +290,61 @@ rptDbCheck((int)q('SELECT COUNT(*) FROM sc_report_sessions WHERE agent_id=?',[$r
     &&(int)q('SELECT COUNT(*) FROM sc_schedule_results WHERE event_id=?',[$reportEvent])->fetchColumn()===2
     &&(int)q('SELECT COUNT(*) FROM sc_obs_commands WHERE id=?',[$cid])->fetchColumn()===1,'retention removes old aggregates, leaves operational data intact');
 q('UPDATE sc_report_settings SET retention_days=180 WHERE id=1');
+
+// 0.12.0: encrypted snapshot round trip into a separate disposable CI database.
+// Never reset/drop a user's database. The CI workflow creates an empty one.
+require __DIR__.'/../webapp/private/backup.php';
+require __DIR__.'/../webapp/private/maintenance.php';
+ensureBackupSchema();ensureMaintenanceSchema();
+// 0.12.1: archive is display-only, acknowledgment is durable and bounded cleanup
+// does not delete operational evidence.
+$oldEvent=q('SELECT * FROM sc_schedule_events WHERE id=?',[$oldId])->fetch();
+$db->beginTransaction();scheduleArchive($oldEvent,time());$db->commit();
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_schedule_archive WHERE event_id=?',[$oldId])->fetchColumn()===1&&q('SELECT id FROM sc_schedule_events WHERE id=?',[$oldId])->fetchColumn()===$oldId,'past occurrence archive preserves event');
+try{scheduleArchive(q('SELECT * FROM sc_schedule_events WHERE id=?',[$futureIds['singleB']])->fetch(),time());throw new RuntimeException('Future archive allowed');}catch(DomainException){echo "PASS: future occurrence archive refused\n";}
+$histKey=alKey('start_failed',$aid,$oldId,1);
+q("INSERT INTO sc_alert_incidents(active_key,kind,agent_id,event_id,agent_label,event_label,detail,opened_at,seen_at) VALUES(?,'start_failed',?,?,'Fixture','Historical','Fixture',?,?)",[$histKey,$aid,$oldId,time()-100,time()]);
+$hist=(string)$db->lastInsertId();
+$before=alSummary(time())['open'];
+$db->beginTransaction();alAcknowledge($hist,time());$db->commit();
+rptDbCheck(alSummary(time())['open']===$before-1&&q('SELECT active_key FROM sc_alert_incidents WHERE id=?',[$hist])->fetchColumn()===$histKey,'ack hides historical alarm but preserves deduplication key');
+q("INSERT INTO sc_alert_incidents(active_key,kind,detail,opened_at,seen_at) VALUES(?,'agent_offline','Live fixture',?,?)",[hash('sha256','live-fixture'),time(),time()]);
+$liveAlert=(string)$db->lastInsertId();
+try{alAcknowledge($liveAlert,time());throw new RuntimeException('Active outage acknowledged');}catch(DomainException){echo "PASS: active outage cannot be acknowledged\n";}
+q("INSERT INTO sc_alert_incidents(kind,detail,opened_at,seen_at,resolved_at) VALUES('cron_late','Closed fixture',?,?,?)",[time()-100,time(),time()]);
+$closedAlert=(string)$db->lastInsertId();alPurgeClosed();
+rptDbCheck(!q('SELECT id FROM sc_alert_incidents WHERE id=?',[$closedAlert])->fetchColumn()&&q('SELECT id FROM sc_alert_incidents WHERE id=?',[$liveAlert])->fetchColumn()!==false,'closed cleanup preserves active faults');
+q("INSERT INTO sc_audit(actor,action,subject,created_at) VALUES('fixture','old.audit','',DATE_SUB(UTC_TIMESTAMP(),INTERVAL 200 DAY))");
+q("INSERT INTO sc_audit(actor,action,subject,created_at) VALUES('fixture','new.audit','',UTC_TIMESTAMP())");
+maintenanceRetention(180);auditCleanup(time());
+rptDbCheck((int)q("SELECT COUNT(*) FROM sc_audit WHERE action='old.audit'")->fetchColumn()===0&&(int)q("SELECT COUNT(*) FROM sc_audit WHERE action='new.audit'")->fetchColumn()===1&&q('SELECT id FROM sc_schedule_events WHERE id=?',[$oldId])->fetchColumn()===$oldId,'retention removes old audit only');
+$source=$db;$sourceCfg=$cfg;
+$originalUser=q("SELECT * FROM sc_users WHERE email='original@example.invalid'")->fetch();
+$oldHash=q('SELECT token_hash FROM sc_agents WHERE id=?',[$aid])->fetchColumn();
+$thumb="\x89PNG\r\n\x1a\n\x00fixture\xff";
+q('UPDATE sc_yt_templates SET thumb_mime=?,thumbnail=? WHERE id=?',['image/png',$thumb,$tid]);
+q('UPDATE sc_yt_settings SET cron_hash=? WHERE id=1',[tokenHash('fixture-cron')]);
+$pending=randomToken(16);
+q("INSERT INTO sc_obs_commands(id,agent_id,action,actor_id,actor_version,created_at,expires_at) VALUES(?,?,'start_stream',?,?,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 60 SECOND))",[$pending,$aid,$originalUser['id'],$originalUser['auth_version']]);
+$m=backupSnapshot($db,$cfg);
+$rpt=backupValidate(backupDecrypt(backupEncrypt(json_encode($m,JSON_THROW_ON_ERROR),'fixture-passphrase-only'),'fixture-passphrase-only'));
+$rowsById=array_column($rpt['tables']['sc_agents']['rows'],null,'id');
+rptDbCheck($rowsById[$aid]['token_hash']!==$oldHash&&$rpt['tables']['sc_yt_settings']['rows'][0]['cron_hash']===null,'backup omits old agent and cron credentials');
+$target=connectDatabase(array_replace($cfg,['db_name'=>'streamcontrol_restore']));
+backupRestore($target,$rpt);
+$db=$target;$cfg=array_replace($cfg,['db_name'=>'streamcontrol_restore','app_key'=>$rpt['app_key']]);
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_schedule_archive WHERE event_id=?',[$oldId])->fetchColumn()===1&&(int)q('SELECT COUNT(*) FROM sc_alert_ack WHERE incident_id=?',[$hist])->fetchColumn()===1&&(int)q('SELECT audit_days FROM sc_maintenance_settings WHERE id=1')->fetchColumn()===180,'maintenance metadata included in backup');
+$restored=q("SELECT * FROM sc_users WHERE email='original@example.invalid'")->fetch();
+rptDbCheck($restored['password_hash']===$originalUser['password_hash']&&$restored['totp_secret']===$originalUser['totp_secret']&&(string)$restored['auth_version']!==(string)$originalUser['auth_version']&&unseal($restored['totp_secret'],hex2bin($rpt['app_key']))!=='','password/MFA restored with new session generation');
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_recovery')->fetchColumn()===0&&(int)q('SELECT COUNT(*) FROM sc_pairings')->fetchColumn()===0&&(int)q('SELECT COUNT(*) FROM sc_user_tokens')->fetchColumn()===0,'recovery codes and pairing links not restored');
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_agents WHERE revoked_at IS NULL')->fetchColumn()===0&&q('SELECT token_hash FROM sc_agents WHERE id=?',[$aid])->fetchColumn()!==$oldHash,'all old agents revoked');
+rptDbCheck((int)q('SELECT canceled FROM sc_schedule_events WHERE id=?',[$futureIds['singleB']])->fetchColumn()===1&&q('SELECT outcome FROM sc_obs_commands WHERE id=?',[$pending])->fetchColumn()==='canceled','future events archived and pending commands canceled');
+rptDbCheck((int)q("SELECT COUNT(*) FROM sc_yt_jobs WHERE status IN ('queued','working','staged','ready')")->fetchColumn()===0&&q('SELECT cron_hash FROM sc_yt_settings WHERE id=1')->fetchColumn()===null,'YouTube actions and cron not revived');
+rptDbCheck(q('SELECT thumbnail FROM sc_yt_templates WHERE id=?',[$tid])->fetchColumn()===$thumb&&ytUnseal(q('SELECT client_secret FROM sc_yt_settings WHERE id=1')->fetchColumn())==='secret','binary thumbnail and OAuth preserved');
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_update_agents')->fetchColumn()===0&&(int)q('SELECT COUNT(*) FROM sc_report_track')->fetchColumn()===0,'live state not restored');
+try{backupRestore($target,$rpt);throw new RuntimeException('Refused restore should fail');}catch(DomainException){echo "PASS: nonempty destination refused\n";}
+$fresh=randomToken(16);q('INSERT INTO sc_agents(id,label,hostname,agent_version,token_hash,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',[$fresh,'New regia','fresh','0.12.0',tokenHash(randomToken())]);
+$db->beginTransaction();accountLock();backupTransfer($aid,$fresh,$restored);$db->commit();
+rptDbCheck(q('SELECT agent_id FROM sc_yt_templates WHERE id=?',[$tid])->fetchColumn()===$fresh&&(int)q('SELECT COUNT(*) FROM sc_schedule_events WHERE agent_id=?',[$fresh])->fetchColumn()===0,'new regia receives model configuration, not old schedule');
+$db=$source;$cfg=$sourceCfg;
+rptDbCheck(q('SELECT token_hash FROM sc_agents WHERE id=?',[$aid])->fetchColumn()===$oldHash&&q('SELECT outcome FROM sc_obs_commands WHERE id=?',[$pending])->fetchColumn()===null,'source database unchanged');

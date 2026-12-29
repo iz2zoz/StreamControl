@@ -120,3 +120,27 @@ try{
   Check(loaded.Override==indefinite.Override&&loaded.OverrideToken==indefinite.OverrideToken&&loaded.OverrideReceipt==receipt,"durable override and command receipt in same SQLite document");
  }
 }finally{Directory.Delete(overrideDir,true);}
+
+// Distant start shifts the occurrence, not a days-long live. After a successful
+// start the actual encoder duration is used. A consumed wire snapshot cannot
+// cause a duplicate, even if a fresh local database has no journal.
+var far=e with{Id=new string('d',32),PrepareAt=e.PrepareAt+172800,StreamAt=e.StreamAt+172800,StartAt=e.StartAt+172800,EndAt=e.EndAt+172800,StopAt=e.StopAt+172800,CloseAt=e.CloseAt+172800};
+var farState=state with{Events=[far]};
+var (farStart,farCode)=OverrideRules.Apply(farState,far,"start_now",0,t,true);
+Check(farCode=="accepted"&&farStart.Override is {Shifted:true}&&farStart.Override.Until==t+(far.StopAt-far.StreamAt)+180,"distant start with bounded preparation allowance");
+Check(OverrideRules.Apply(farState,far,"hold",0,t,true).Code=="too_early","distant hold does not lock the regia");
+var farPrep=farStart.Put(new(far.Id,far.Revision,"prepare","ok","verified",t+5,proof));
+var farLive=farPrep.Put(new(far.Id,far.Revision,"start","ok","verified",t+10,proof with{StreamStartedMs=(t+10)*1000}));
+farLive=OverrideRules.Complete(farLive,far,"start","ok","verified");
+long shiftedStop=t+10+far.StopAt-far.StreamAt;
+Check(farLive.Override?.Until==shiftedStop,"distant execution stops after actual planned encoder duration");
+var (farExtend,farExtendCode)=OverrideRules.Apply(farLive,far,"extend",15,t+60,true);
+Check(farExtendCode=="accepted"&&farExtend.Override?.Until==shiftedStop+900,"extension extends shifted stop, not original date");
+var (farResume,farResumeCode)=OverrideRules.Apply(farExtend,far,"resume",0,t+90,true);
+Check(farResumeCode=="accepted"&&farResume.Override?.Until==shiftedStop,"resume restores shifted stop");
+var spent=far with{Canceled=true,Consumed=true};
+var spentReply=reply with{Events=[spent],PendingEvents=[],Revision=2};
+var keepFar=ScheduleRules.Merge(farLive,spentReply,t+10,true);
+Check(keepFar.Override is {Shifted:true}&&!keepFar.Plan.Single().Canceled,"central consumed flag preserves local owned stop");
+var freshCache=ScheduleRules.Merge(new ScheduleState(Enabled:true),spentReply,t+10,true);
+Check(ScheduleRules.Next(freshCache,far.PrepareAt,true)?.SkipCode=="canceled","fresh cache never repeats consumed start");

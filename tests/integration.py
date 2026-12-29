@@ -19,20 +19,22 @@ def code(secret, counter=None):
 
 class Client:
     def __init__(self): self.cookie = ""
-    def req(self, path, status, *, form=None, body=None, token=None, tls=True, method=None, cron=None):
+    def req(self, path, status, *, form=None, body=None, token=None, tls=True, method=None, cron=None, binary=False, multipart=None):
         headers = {}
         if tls: headers["X-SC-Test-TLS"] = "yes" # SOLO router CI, non simula TLS reale
         if self.cookie: headers["Cookie"] = self.cookie
         if token: headers["X-StreamControl-Token"] = token
         if cron: headers["X-StreamControl-Cron"] = cron
-        if form is not None:
+        if multipart is not None:
+            data,ctype=multipart; headers["Content-Type"]=ctype
+        elif form is not None:
             data = urlencode(form); headers["Content-Type"]="application/x-www-form-urlencoded"
         elif body is not None:
             data=json.dumps(body); headers["Content-Type"]="application/json"
         else: data=None
         conn=http.client.HTTPConnection(HOST,PORT,timeout=10)
         conn.request(method or ("POST" if data is not None else "GET"),path,data,headers)
-        r=conn.getresponse(); text=r.read().decode("utf-8")
+        r=conn.getresponse(); raw=r.read(); text=raw.decode("utf-8",errors="replace")
         for key,value in r.getheaders():
             if key.lower()=="set-cookie":
                 cookies=SimpleCookie(); cookies.load(value)
@@ -46,7 +48,7 @@ class Client:
             notice = re.search(r'<p class="notice(?: error)?"[^>]*>(.*?)</p>', text, re.S)
             detail = notice.group(1).strip()[:300] if notice else text[:300]
             raise AssertionError(f"{path}: expected {status}, got {r.status} ({detail})")
-        return text
+        return raw if binary else text
     def csrf(self,path="/index.php"):
         html=self.req(path,200)
         return re.search(r'name="csrf" value="([a-f0-9]{64})"',html)[1],html
@@ -910,3 +912,72 @@ submit(owner,"/reports.php","retention",days="90")
 require("Conservazione salvata" in owner.req("/reports.php",200),"admin retention policy saved")
 submit(owner,"/reports.php","retention",days="180")
 print("PASS: reports, CSV, retention authorization, observational data")
+
+# 0.12.0: encrypted export, administrator reauth, non-destructive uploaded verification.
+Client().req("/backup.php",303)
+viewer.req("/backup.php",403)
+backup_csrf,_=owner.csrf("/backup.php")
+fixture_pass="ci-backup-passphrase-only"
+backup_form={"action":"export","csrf":backup_csrf,"passphrase":fixture_pass,"confirm_passphrase":fixture_pass,
+             "current_password":PASSWORD,"current_otp":codes[9]}
+owner.req("/backup.php",403,form=dict(backup_form,csrf="invalid"))
+require("Password o nuovo codice MFA non validi" in owner.req("/backup.php",200,form=dict(backup_form,current_password="invalid")),"backup rejects invalid password")
+archive=owner.req("/backup.php",200,form=backup_form,binary=True)
+require(archive.startswith(b"SCBK1\n") and EMAIL.encode() not in archive and len(archive)>50,"encrypted backup download")
+require("Password o nuovo codice MFA non validi" in owner.req("/backup.php",200,form=backup_form),"backup requires unused MFA")
+def verify_archive(blob,passphrase):
+    boundary="SC-test-backup-boundary-"+os.urandom(8).hex()
+    parts=[]
+    for name,value in {"csrf":backup_csrf,"action":"verify","passphrase":passphrase}.items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="backup_file"; filename="test.scbackup"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()+blob+b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    return owner.req("/backup.php",200,multipart=(b"".join(parts),"multipart/form-data; boundary="+boundary))
+require("Nessun dato importato" in verify_archive(archive,fixture_pass),"authenticated archive verification")
+require("Backup non decifrabile" in verify_archive(archive,"wrong-fixture-passphrase"),"incorrect backup passphrase rejected")
+require("Backup non decifrabile" in verify_archive(archive[:-1]+bytes([archive[-1]^1]),fixture_pass),"tampered file rejected")
+require("=REPORT-FIXTURE" in owner.req(report_url,200),"verification preserves running installation")
+
+# 0.12.1: early override on a new, synchronized regia two days before nominal start.
+far_agent,far_info=create_regia("OVERRIDE-FUTURE")
+far_agent.req("/api.php?action=heartbeat",200,body={**planning_heartbeat,"agent_id":far_info["agent_id"],"hostname":"OVERRIDE-FUTURE","agent_version":"0.12.1"},token=far_info["token"])
+far_start=(datetime.now(rome)+timedelta(days=2)).replace(second=0,microsecond=0)
+far_url="/palinsesto.php?regia="+far_info["agent_id"]+"&from="+far_start.strftime("%Y-%m-%d")
+submit(owner,far_url,"create",**{**params,"agent":far_info["agent_id"],"title":"Early override fixture","start":far_start.strftime("%Y-%m-%dT%H:%M"),"repeat":"none","until":""})
+far_status={"token":"c"*32,"remote":True,"current":None,"receipt":None}
+far_sync={"agent_id":far_info["agent_id"],"revision":-1,"day":0,"enabled":True,"results":[],"override_status":far_status}
+far_snap=json.loads(far_agent.req("/schedule_api.php",200,body=far_sync,token=far_info["token"]))
+far_event=next(x for x in far_snap["events"] if x["title"]=="Early override fixture")
+far_page="/override.php?event="+far_event["id"]
+require("Palinsesto non ancora confermato" in owner.req(far_page,200),"override explains unacknowledged revision")
+far_sync.update(revision=far_snap["revision"],day=far_snap["day"])
+far_agent.req("/schedule_api.php",200,body=far_sync,token=far_info["token"])
+require("Avvio anticipato" in owner.req(far_page,200),"distant event available after sync")
+submit(viewer,far_page,"start_now",expected=403,revision=far_event["revision"],token=far_status["token"])
+submit(owner,far_page,"start_now",revision=far_event["revision"],token=far_status["token"])
+far_cmd=json.loads(far_agent.req("/schedule_api.php",200,body=far_sync,token=far_info["token"]))["override_command"]
+require(far_cmd["event_id"]==far_event["id"] and far_cmd["action"]=="start_now","distant override reaches assigned agent")
+# Simulate a verified start as the agent would report; new snapshot is marked
+# consumed for safety, while an existing owning agent freezes its local stop.
+observed=int(time.time())
+far_sync["results"]=[{"event_id":far_event["id"],"revision":far_event["revision"],"phase":"start","outcome":"ok","code":"verified","at":observed}]
+far_sync["override_status"]={"token":"d"*32,"remote":True,"current":{"event_id":far_event["id"],"revision":far_event["revision"],"mode":"start","at":observed,"until":observed+3600,"shifted":True},"receipt":{"id":far_cmd["id"],"outcome":"accepted","code":"accepted"}}
+consumed=json.loads(far_agent.req("/schedule_api.php",200,body=far_sync,token=far_info["token"]))
+spent=next(x for x in consumed["events"] if x["id"]==far_event["id"])
+require(spent["consumed"] and spent["canceled"] and consumed["revision"]>far_snap["revision"],"central snapshot prevents new cache repeating an early start")
+require("tentativo di avvio registrato" in submit(owner,far_url,"cancel",expected=200,agent=far_info["agent_id"],id=far_event["id"],revision=far_event["revision"]),"early executed occurrence cannot be edited or canceled for reuse")
+# Audit maintenance authorization and fresh MFA.
+audit_page="/index.php?view=audit"
+viewer.req(audit_page,403)
+bad_csrf,_=viewer.csrf()
+viewer.req(audit_page,403,form={"csrf":bad_csrf,"action":"audit_retention","days":"90"})
+submit(owner,audit_page,"audit_retention",days="90")
+require("Conservazione registro aggiornata" in owner.req(audit_page,200),"audit retention saved")
+submit(owner,audit_page,"audit_cleanup",expected=200,days="0",current_password="wrong",current_otp=codes[8])
+submit(owner,audit_page,"audit_cleanup",days="0",current_password=PASSWORD,current_otp=codes[8])
+require("audit.cleanup" in owner.req(audit_page,200),"manual cleanup records its own audit entry")
+# Allarm reset permission and queue retention tested further in migration fixtures.
+ac,_=viewer.csrf("/alerts.php")
+viewer.req("/alerts.php",403,form={"csrf":ac,"action":"purge"})
+submit(owner,"/alerts.php","purge")
+require("allarmi chiusi eliminati" in owner.req("/alerts.php?stato=closed",200),"closed alarms purge available to admin")

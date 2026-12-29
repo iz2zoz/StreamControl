@@ -43,6 +43,7 @@ jobs:
           php tests/alerts_test.php
           php tests/update_test.php
           php tests/reports_test.php
+          php tests/backup_test.php
       - name: Test local QR generator
         run: node tests/qr_test.js
       - name: Test switcher UI fixture
@@ -52,6 +53,7 @@ jobs:
       - name: Run integration tests
         env:
           SC_TEST_SETUP_MODE: ${{ matrix.setup_mode }}
+          SC_TEST_DB_CONTAINER: ${{ job.services.mysql.id }}
         shell: bash
         run: |
           export SC_TEST_SETUP_KEY="$(openssl rand -hex 32)"
@@ -69,6 +71,7 @@ jobs:
           Path("webapp/private/config.php").write_text(config)
           PY
           if [ "$SC_TEST_SETUP_MODE" = "migration" ]; then
+            docker exec "$SC_TEST_DB_CONTAINER" mysql -uroot -pci-only-password -e "CREATE DATABASE streamcontrol_restore; GRANT ALL PRIVILEGES ON streamcontrol_restore.* TO 'sc_test'@'%';"
             php tests/migration_test.php
             exit 0
           fi
@@ -79,12 +82,12 @@ jobs:
           python3 tests/integration.py
       - name: Package webapp (tracked source files only)
         if: matrix.setup_mode == 'wizard'
-        run: git archive --format=zip -o StreamControl-webapp-0.11.0.zip HEAD webapp docs LICENSE README.md
+        run: git archive --format=zip -o StreamControl-webapp-0.12.1.zip HEAD webapp docs LICENSE README.md
       - uses: actions/upload-artifact@v4
         if: matrix.setup_mode == 'wizard'
         with:
-          name: StreamControl-webapp-0.11.0
-          path: StreamControl-webapp-0.11.0.zip
+          name: StreamControl-webapp-0.12.1
+          path: StreamControl-webapp-0.12.1.zip
           retention-days: 7
   windows:
     runs-on: windows-latest
@@ -99,6 +102,8 @@ jobs:
         run: dotnet run --project tests/Scheduler.Tests/Scheduler.Tests.csproj -c Release
       - name: Test release signature and update safety rules
         run: dotnet run --project tests/Update.Tests/Update.Tests.csproj -c Release
+      - name: Test portable agent backup
+        run: dotnet run --project tests/Backup.Tests/Backup.Tests.csproj -c Release
       - name: Publish self-contained Windows x64
         run: dotnet publish agent/StreamControl.Agent/StreamControl.Agent.csproj -c Release -r win-x64 --self-contained true -o dist/agent
       - name: Publish separate update helper
@@ -128,11 +133,11 @@ jobs:
         run: ./scripts/test_installer.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: StreamControl-agent-portable-0.11.0-win-x64
+          name: StreamControl-agent-portable-0.12.1-win-x64
           path: dist/agent
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: StreamControl-agent-installer-0.11.0-win-x64
+          name: StreamControl-agent-installer-0.12.1-win-x64
           path: dist/installer/*.exe
           retention-days: 7

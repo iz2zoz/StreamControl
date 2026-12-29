@@ -1,10 +1,15 @@
-# StreamControl — 0.11.0 alpha (agent 0.11.0)
+# StreamControl — 0.12.1 alpha (agent 0.12.1)
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.11.0
+## Cosa c'è nella versione 0.12.1
+
+- Correzione override: avvio anticipato di eventi sincronizzati, motivi di indisponibilità e protezione contro la ripetizione. Pulizia registro, allarmi storici, rimozione e riprogrammazione eventi conclusi.
+
+- Backup centrale cifrato, verifica archivio e ripristino guidato su database vuoto.
+  Backup portabile delle impostazioni locali dell’agent. Nessun riarmo automatico di eventi o comandi.
 
 - Storico e statistiche: esiti scheduler, sessioni encoder, interventi, filtri
   regia/canale/periodo, aggregati di telemetria ogni 30 secondi e CSV.
@@ -54,7 +59,7 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 **Non ancora presente:** controllo delle sorgenti annidate, T-bar e gestione avanzata delle transizioni, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.11.0 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.12.1 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 - Override di singola occorrenza (locale e remoto): start anticipato, sospensione e ripresa, prolungamento temporaneo/indeterminato e stop anticipato con proprietà verificata, cache durabile e conferma della regia.
@@ -72,6 +77,10 @@ verificare OAuth e la diretta reale su un canale privato prima della produzione.
 - Diagnostica locale copiabile senza credenziali, stato aggiornamenti dettagliato in dashboard, controllo centrale prima del download e riconferma prima dell’installazione.
 
 ## Aggiornamento
+
+[Guida correzioni 0.12.1](docs/RELEASE_0.12.1.md).
+
+[Guida backup e ripristino 0.12.0](docs/RELEASE_0.12.0.md).
 
 [Storico e statistiche 0.11.0](docs/RELEASE_0.11.0.md).
 

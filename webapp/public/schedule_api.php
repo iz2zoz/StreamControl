@@ -34,22 +34,26 @@ try{
     q('INSERT IGNORE INTO sc_schedule_state(agent_id) VALUES(?)',[$id]);
     $state=q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$id])->fetch();$rev=(int)$state['revision'];
     $now=time();$today=intdiv($now,86400);
-    $ack=[];
+    $ack=[];$consumed=false;
     foreach($clean as $r){
-        $event=q('SELECT revision FROM sc_schedule_events WHERE id=? AND agent_id=?',[$r['event_id'],$id])->fetch();
+        $event=q('SELECT revision,stream_at FROM sc_schedule_events WHERE id=? AND agent_id=?',[$r['event_id'],$id])->fetch();
         // Ignore foreign or unknown IDs. A result is accepted only for an existing revision of this agent.
         if(!$event||$r['revision']>(int)$event['revision'])continue;
-        q('INSERT IGNORE INTO sc_schedule_results(event_id,revision,phase,outcome,code,observed_at,received_at) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',
+        $insert=q('INSERT IGNORE INTO sc_schedule_results(event_id,revision,phase,outcome,code,observed_at,received_at) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',
          [$r['event_id'],$r['revision'],$r['phase'],$r['outcome'],$r['code'],$r['at']]);
+        // An early execution/skip consumes this occurrence. Future fresh
+        // caches must not start it again at the original scheduled time.
+        if($insert->rowCount()&&$r['revision']===(int)$event['revision']&&$r['phase']==='start'&&$r['at']<(int)$event['stream_at'])$consumed=true;
         $ack[]=scheduleResultKey($r);
     }
+    if($consumed){scheduleBump($id);$rev++;}
     $events=null;$pending=null;
     if($rev!==$revision||$today!==$day){
-        $rows=q("SELECT e.*,j.status AS yt_status FROM sc_schedule_events e LEFT JOIN sc_yt_jobs j ON j.event_id=e.id WHERE e.agent_id=? AND e.close_at>=? AND e.prepare_at<=? ORDER BY e.prepare_at,e.id LIMIT 1001",[$id,$now-2*86400,$now+30*86400])->fetchAll();
+        $rows=q("SELECT e.*,j.status AS yt_status,ar.archived_at,EXISTS(SELECT 1 FROM sc_schedule_results sr WHERE sr.event_id=e.id AND sr.revision=e.revision AND sr.phase='start' AND sr.observed_at<e.stream_at) AS consumed FROM sc_schedule_events e LEFT JOIN sc_yt_jobs j ON j.event_id=e.id LEFT JOIN sc_schedule_archive ar ON ar.event_id=e.id WHERE e.agent_id=? AND e.close_at>=? AND e.prepare_at<=? ORDER BY e.prepare_at,e.id LIMIT 1001",[$id,$now-2*86400,$now+30*86400])->fetchAll();
         if(count($rows)>1000){$db->rollBack();scheduleReply(409,['error'=>'snapshot_too_large']);}
         $events=[];$pending=[];
         foreach($rows as $r){
-            if($r['yt_status']===null||$r['yt_status']==='ready'||$r['canceled'])$events[]=scheduleWire($r);
+            if($r['yt_status']===null||$r['yt_status']==='ready'||$r['canceled']||$r['consumed'])$events[]=scheduleWire($r);
             else $pending[]=scheduleWire($r);
         }
     }

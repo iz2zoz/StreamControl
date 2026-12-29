@@ -18,7 +18,7 @@ jobs:
       - name: Run Windows tests
         shell: pwsh
         run: |
-          foreach ($project in @("tests/ObsProtocol.Tests/ObsProtocol.Tests.csproj", "tests/Scheduler.Tests/Scheduler.Tests.csproj", "tests/Update.Tests/Update.Tests.csproj")) {
+          foreach ($project in @("tests/ObsProtocol.Tests/ObsProtocol.Tests.csproj", "tests/Scheduler.Tests/Scheduler.Tests.csproj", "tests/Update.Tests/Update.Tests.csproj", "tests/Backup.Tests/Backup.Tests.csproj")) {
             dotnet run --project $project -c Release
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

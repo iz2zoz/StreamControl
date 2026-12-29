@@ -6,6 +6,7 @@ require dirname(__DIR__) . '/private/accounts.php';
 require dirname(__DIR__).'/private/obs.php';
 require dirname(__DIR__).'/private/schedule.php';
 require dirname(__DIR__).'/private/alerts.php';
+require dirname(__DIR__).'/private/maintenance.php';
 requireAccountsSchema();ensureObsSchema();
 sessionInit($_SERVER['REQUEST_METHOD'] !== 'GET' || ($_GET['poll'] ?? '') !== '1');
 $error = '';
@@ -92,11 +93,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $db->commit();
         } catch (Throwable $ex) { if ($db->inTransaction()) $db->rollBack(); throw $ex; }
         $_SESSION['flash'] = $action === 'revoke' ? 'Credenziale della regia revocata.' : 'Codice annullato.'; redirect($action==='cancel'?'system_setup.php?tab=regie':'index.php');
+    } elseif(in_array($action,['audit_retention','audit_cleanup'],true)){
+        if(!isAdmin($user)){http_response_code(403);exit('Accesso amministratore richiesto.');}
+        ensureMaintenanceSchema();
+        try{
+            $days=scheduleInt(field('days'),0,365,'Giorni');
+            if(!in_array($days,AUDIT_RETENTIONS,true))throw new DomainException('Conservazione non valida.');
+            if($action==='audit_cleanup'&&!rate('audit-cleanup:'.$user['id'],12))throw new DomainException('Troppe richieste: attendi al prossimo intervallo.');
+            $db->beginTransaction();accountLock();$actor=lockActor($user);
+            if(!isAdmin($actor))throw new DomainException('Accesso amministratore richiesto.');
+            if($action==='audit_retention'){
+                maintenanceRetention($days);audit('user:'.$actor['id'],'audit.retention',(string)$days);
+                $_SESSION['flash']='Conservazione registro aggiornata.';
+            }else{
+                if(!verifyFactor($actor,field('current_password'),field('current_otp')))throw new DomainException('Password o nuovo codice MFA non validi.');
+                audit('user:'.$actor['id'],'audit.cleanup_authorized',(string)$days);
+            }
+            $db->commit();
+            if($action==='audit_cleanup'){
+                $n=auditCleanup(time(),$days,'user:'.$user['id']);
+                $_SESSION['flash']=$n.' righe eliminate dal registro. L’operazione è registrata; ripeti se necessario.';
+            }
+            redirect('index.php?view=audit');
+        }catch(DomainException $ex){if($db->inTransaction())$db->rollBack();$error=$ex->getMessage();$_GET['view']='audit';}
     } else { http_response_code(400); exit('Azione non valida.'); }
 }
 if (!$user) {
     pageStart('Accesso'); ?>
     <div class="panel auth-panel"><p class="eyebrow">Console di gestione</p><h1>Accedi a StreamControl</h1>
+    <?php if(isset($_SESSION['restored_notice'])){notice((string)$_SESSION['restored_notice'],'success');unset($_SESSION['restored_notice']);} ?>
     <p>Inserisci la password e il codice dell’app di autenticazione oppure un codice di recupero.</p>
     <?php notice($error); ?>
     <form method="post"><?= csrfField() ?><input type="hidden" name="action" value="login">
@@ -111,9 +136,16 @@ if (!$user) {
 $view = ($_GET['view'] ?? '') === 'audit' ? 'audit' : 'dashboard';
 if ($view==='audit' && !isAdmin($user)) { http_response_code(403); exit('Registro riservato agli amministratori.'); }
 pageStart($view === 'audit' ? 'Registro' : 'Regie', true);
-if ($view === 'audit'): ?>
+if ($view === 'audit'): ensureMaintenanceSchema();$ms=maintenanceSettings();$auditCount=(int)q('SELECT COUNT(*) FROM sc_audit')->fetchColumn(); ?>
 <div class="heading"><div><p class="eyebrow">Sicurezza</p><h1>Registro attività</h1><p>Ultime 100 operazioni amministrative e di associazione.</p></div><a class="button secondary" href="index.php">Torna alle regie</a></div>
-<div class="panel table-wrap"><table><thead><tr><th>Data e ora</th><th>Attore</th><th>Operazione</th><th>Riferimento</th></tr></thead><tbody>
+<?php notice($error);notice($flash,'success'); ?>
+<div class="setup-columns setup-next">
+<section class="panel"><h2>Conservazione automatica</h2><p><?= e($auditCount) ?> righe nel registro · Ultima pulizia: <?= $ms['last_cleanup']?e(scheduleDate((int)$ms['last_cleanup'])):'Mai' ?></p>
+<form method="post"><?= csrfField() ?><input type="hidden" name="action" value="audit_retention"><label>Conserva<select name="days"><?php foreach(AUDIT_RETENTIONS as $v): ?><option value="<?= $v ?>" <?= (int)$ms['audit_days']===$v?'selected':'' ?>><?= $v?$v.' giorni':'Senza limite (disabilita pulizia automatica)' ?></option><?php endforeach; ?></select></label><button>Salva conservazione</button></form>
+<p class="hint">Il cron esistente elimina al massimo 1000 registrazioni per passaggio. Esiti del palinsesto e storico telemetria non vengono eliminati.</p></section>
+<section class="panel"><h2>Pulizia manuale registro</h2><form method="post"><?= csrfField() ?><input type="hidden" name="action" value="audit_cleanup"><label>Elimina<select name="days"><?php foreach(AUDIT_RETENTIONS as $v): ?><option value="<?= $v ?>"><?= $v?'Più vecchi di '.$v.' giorni':'Tutto il registro' ?></option><?php endforeach; ?></select></label><?php reauthFields(); ?><button class="danger" data-confirm="Eliminare definitivamente fino a 1000 righe del registro secondo la selezione?">Pulisci registro</button></form><p class="hint">La pulizia è tracciata e non tocca i dati operativi; i cambi override registrati unicamente nel log non saranno più visibili nello storico.</p></section>
+</div>
+<div class="panel table-wrap setup-next"><table><thead><tr><th>Data e ora</th><th>Attore</th><th>Operazione</th><th>Riferimento</th></tr></thead><tbody>
 <?php foreach(q('SELECT * FROM sc_audit ORDER BY id DESC LIMIT 100')->fetchAll() as $item): ?><tr><td><?= e(localDate($item['created_at'])) ?></td><td><?= e($item['actor']) ?></td><td><?= e($item['action']) ?></td><td class="mono"><?= e($item['subject']) ?></td></tr><?php endforeach; ?>
 </tbody></table></div>
 <?php else:

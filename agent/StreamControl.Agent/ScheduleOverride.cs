@@ -6,7 +6,8 @@ internal sealed record EventOverride(
     [property:JsonPropertyName("revision")] int Revision,
     [property:JsonPropertyName("mode")] string Mode,
     [property:JsonPropertyName("at")] long At,
-    [property:JsonPropertyName("until")] long Until=0)
+    [property:JsonPropertyName("until")] long Until=0,
+    [property:JsonPropertyName("shifted")] bool Shifted=false)
 {
     internal bool Matches(ScheduledEvent e)=>EventId==e.Id&&Revision==e.Revision;
 }
@@ -32,11 +33,16 @@ internal static class OverrideRules
         action=="extend"&&minutes is >=0 and <=720;
     internal static ScheduleState Change(ScheduleState state,EventOverride? o)
         =>state with{Override=o,OverrideToken=Guid.NewGuid().ToString("N")};
+    internal const long EarlyWindow=7200;
+    internal static long StartDeadline(ScheduledEvent e,long started,long requested)
+        =>requested<e.PrepareAt-EarlyWindow
+            ?started+(e.StopAt-e.StreamAt)
+            :Math.Max(e.StopAt+Math.Max(0,started-e.StreamAt),started+180+Math.Min(60,e.StopAt-e.StreamAt));
     // Change the event's execution plan, not the timestamped original broadcast.
     // No command may claim an already-running but unverified OBS output.
     internal static (ScheduleState State,string Code) Apply(ScheduleState state,ScheduledEvent e,string action,int minutes,long now,bool clockOk)
     {
-        if(!clockOk||!ActionValid(action,minutes)||e.Canceled||!state.Plan.Any(x=>x.Id==e.Id&&x.Revision==e.Revision))
+        if(!clockOk||!ActionValid(action,minutes)||e.Canceled||e.Archived||!state.Plan.Any(x=>x.Id==e.Id&&x.Revision==e.Revision))
             return (state,"not_allowed");
         var o=state.Override;
         if(o is not null&&!o.Matches(e)||state.Plan.Any(x=>x.Id!=e.Id&&state.Reserved(x)))return (state,"conflict");
@@ -45,22 +51,27 @@ internal static class OverrideRules
            prep is not null&&prep is not {Outcome:"ok",Proof:not null}||
            start is not null&&start is not {Outcome:"ok",Proof:{StreamStartedMs:not null}})return (state,"not_owned");
         bool live=start is not null;
-        if(!live&&now<e.PrepareAt-7200)return (state,"expired");
+        if(!live&&now<e.PrepareAt-EarlyWindow&&action!="start_now")return (state,"too_early");
         if(!live&&o is null&&now>=e.StopAt)return (state,"expired");
-        var next=new EventOverride(e.Id,e.Revision,"hold",now);
+        long? origin=start?.Proof?.StreamStartedMs/1000;
+        bool shifted=live&&origin.HasValue&&(o?.Shifted==true||origin.Value<e.PrepareAt-EarlyWindow);
+        var next=new EventOverride(e.Id,e.Revision,"hold",now,Shifted:shifted);
         switch(action){
             case "hold":
                 if(live)return (state,"not_allowed");
                 break;
             case "start_now":
-                if(live||!state.Enabled||!ScheduleRules.LeaseValid(state,now))return (state,"not_allowed");
-                // Early start keeps scheduled end. A late start preserves the original
-                // planned encoder duration by moving stop by the delay.
-                next=next with{Mode="start",Until=Math.Max(e.StopAt+Math.Max(0,now-e.StreamAt),now+180+Math.Min(60,e.StopAt-e.StreamAt))};
+                if(live)return (state,"not_allowed");
+                if(!state.Enabled)return (state,"disabled");
+                if(!ScheduleRules.LeaseValid(state,now))return (state,"lease");
+                // Near start keeps the scheduled end; a distant early start shifts it
+                // so the original encoder duration is preserved.
+                next=next with{Mode="start",Shifted=now<e.PrepareAt-EarlyWindow,Until=now<e.PrepareAt-EarlyWindow?StartDeadline(e,now,now)+180:StartDeadline(e,now,now)};
                 break;
             case "extend":
                 if(!live)return (state,"not_owned");
-                long baseStop=Math.Max(now,Math.Max(e.StopAt,o?.Until??0));
+                long normalStop=shifted?origin!.Value+(e.StopAt-e.StreamAt):e.StopAt;
+                long baseStop=Math.Max(now,o is {Until:>0}?o.Until:normalStop);
                 next=next with{Mode="extend",Until=minutes==0?0:baseStop+minutes*60L};
                 break;
             case "stop_now":
@@ -69,14 +80,17 @@ internal static class OverrideRules
                 break;
             case "resume":
                 if(o is null)return (state,"not_allowed");
-                if(live&&now>=e.StopAt)next=next with{Mode="stop",Until=now};
+                if(shifted){
+                    long deadline=origin!.Value+(e.StopAt-e.StreamAt);
+                    next=deadline<=now?next with{Mode="stop",Until=now}:next with{Mode="rearm",Until=deadline};
+                }else if(live&&now>=e.StopAt)next=next with{Mode="stop",Until=now};
                 else if(!live&&now>=e.PrepareAt){
                     if(!state.Enabled||!ScheduleRules.LeaseValid(state,now))return (state,"not_allowed");
                     if(prep is not null&&now<e.StreamAt)return (Change(state,null),"accepted");
                     if(prep is null&&now<e.StreamAt){
                         // Prepare now, but retain the planned start if still in the future.
                         next=next with{Mode="rearm",Until=e.StopAt};
-                    }else next=next with{Mode="start",Until=Math.Max(e.StopAt+Math.Max(0,now-e.StreamAt),now+180+Math.Min(60,e.StopAt-e.StreamAt))};
+                    }else next=next with{Mode="start",Until=StartDeadline(e,now,now)};
                 }else return (Change(state,null),"accepted");
                 break;
             default:return (state,"not_allowed");
@@ -128,7 +142,10 @@ internal static class OverrideRules
         if(phase=="close"&&(outcome=="ok"||code=="keep_open"))return Change(s,null);
         if(outcome!="ok")return Change(s,o with{Mode="fault"});
         if(phase=="start"&&o.Mode is ("start" or "rearm")&&s.Result(e,"start") is {} started)
-            return Change(s,o with{Until=e.StopAt+Math.Max(0,(started.Proof?.StreamStartedMs/1000??started.At)-e.StreamAt)});
+            {
+            long actual=started.Proof?.StreamStartedMs/1000??started.At;
+            return Change(s,o with{Until=o.Shifted?actual+(e.StopAt-e.StreamAt):e.StopAt+Math.Max(0,actual-e.StreamAt)});
+        }
         return s;
     }
 }

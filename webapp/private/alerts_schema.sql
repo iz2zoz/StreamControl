@@ -53,3 +53,9 @@ CREATE TABLE IF NOT EXISTS sc_alert_outbox (
  INDEX(status,next_at),
  FOREIGN KEY(incident_id) REFERENCES sc_alert_incidents(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_alert_ack (
+ incident_id BIGINT UNSIGNED PRIMARY KEY,
+ acknowledged_at BIGINT NOT NULL,
+ FOREIGN KEY(incident_id) REFERENCES sc_alert_incidents(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

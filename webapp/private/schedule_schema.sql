@@ -68,3 +68,9 @@ CREATE TABLE IF NOT EXISTS sc_override_commands (
  FOREIGN KEY(agent_id) REFERENCES sc_agents(id),
  FOREIGN KEY(event_id) REFERENCES sc_schedule_events(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS sc_schedule_archive (
+ event_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ archived_at BIGINT NOT NULL,
+ FOREIGN KEY(event_id) REFERENCES sc_schedule_events(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

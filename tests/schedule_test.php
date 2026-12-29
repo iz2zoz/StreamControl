@@ -27,3 +27,16 @@ checkSchedule(overrideNormalize($os)!==null,'override wire status');
 checkSchedule(overrideNormalize(array_replace($os,['current'=>array_replace($cur,['mode'=>'arbitrary'])]))===null,'unknown override mode rejected');
 checkSchedule(overrideNormalize(array_replace($os,['receipt'=>['id'=>$oid,'outcome'=>'accepted','code'=>'busy']]))===null,'inconsistent receipt rejected');
 checkSchedule(overrideActionValid('extend',0)&&overrideActionValid('extend',120)&&!overrideActionValid('extend',721)&&!overrideActionValid('start_now',15),'override actions and limits');
+
+// 0.12.1: future start only on a current, enabled plan and updated agent.
+$now=$utc;$fixture=['id'=>$oid,'revision'=>1,'canceled'=>0,'prepare_at'=>$now+2*86400,'stop_at'=>$now+2*86400+3600];
+$status=['synced_at'=>gmdate('Y-m-d H:i:s',$now),'remote_enabled'=>1,'current_json'=>null];
+$plan=['revision'=>10,'ack_revision'=>10,'synced_at'=>$status['synced_at'],'enabled'=>1];
+$allowed=overrideAvailability($fixture,$status,[],null,$plan,false,'0.12.1',$now);
+checkSchedule($allowed['start_now']===''&&$allowed['hold']!=='','early start allowed, distant hold does not reserve for days');
+checkSchedule(overrideAvailability($fixture,$status,[],null,$plan,false,'0.12.0',$now)['start_now']!=='','old agent protected');
+checkSchedule(overrideAvailability($fixture,$status,[],['status'=>'staged'],$plan,false,'0.12.1',$now)['start_now']!=='','unarmed YouTube blocked');
+checkSchedule(overrideAvailability($fixture,$status,[],null,array_replace($plan,['enabled'=>0]),false,'0.12.1',$now)['start_now']!=='','paused scheduler blocked');
+checkSchedule(overrideAvailability($fixture,$status,[],null,array_replace($plan,['ack_revision'=>9]),false,'0.12.1',$now)['start_now']!=='','stale plan blocked');
+checkSchedule(overrideAvailability($fixture,$status,['start'=>['outcome'=>'skipped']],null,$plan,false,'0.12.1',$now)['start_now']!=='','terminal start cannot be replayed');
+checkSchedule(!schedulePast($fixture+['close_at'=>$now+100],$now)&&schedulePast($fixture+['close_at'=>$now-1],$now),'past classification');

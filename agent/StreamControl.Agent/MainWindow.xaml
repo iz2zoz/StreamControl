@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.11.0 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.12.1 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -103,6 +103,19 @@
      </StackPanel>
     </Border>
     <Border BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource PanelBrush}" Padding="18" CornerRadius="12" Margin="0,18,0,0">
+     <Expander Header="Backup impostazioni locali" Foreground="{StaticResource TextBrush}">
+      <StackPanel Margin="0,12,0,0">
+       <TextBlock Text="Archivio cifrato delle impostazioni salvate: percorso, porta e password OBS, preferenze finestra. Non include associazione, cache palinsesto, chiave aggiornamenti o consensi remoti." TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,10"/>
+       <TextBlock Text="Passphrase backup (almeno 16 byte)"/>
+       <PasswordBox x:Name="BackupPassBox" MaxLength="256" Margin="0,4,0,10"/>
+       <TextBlock Text="Conferma passphrase (solo esportazione)"/>
+       <PasswordBox x:Name="BackupConfirmBox" MaxLength="256" Margin="0,4,0,10"/>
+       <WrapPanel><Button Click="ExportAgentBackup_Click" Content="Esporta backup" Margin="0,0,8,8"/><Button Click="ImportAgentBackup_Click" Content="Importa bozza" Margin="0,0,8,8" Background="#34465E" Foreground="{StaticResource TextBrush}"/></WrapPanel>
+       <TextBlock x:Name="BackupStatusText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12"/>
+      </StackPanel>
+     </Expander>
+    </Border>
+    <Border BorderThickness="1" BorderBrush="{StaticResource LineBrush}" Background="{StaticResource PanelBrush}" Padding="18" CornerRadius="12" Margin="0,18,0,0">
      <Expander Header="Aggiornamenti agent" Foreground="{StaticResource TextBrush}">
       <StackPanel Margin="0,12,0,0">
        <TextBlock Text="Canale: github.com/iz2zoz/StreamControl" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
@@ -189,6 +202,7 @@
         </ListBox>
         <TextBlock Text="Override dell’evento selezionato" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,6"/>
         <TextBlock Text="Le fasi dell’evento cambiano solo dopo conferma. La regia resta riservata; un evento successivo sovrapposto non può partire." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,0,0,8"/>
+        <TextBlock x:Name="OverrideStatusText" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
         <WrapPanel>
          <Button x:Name="OverrideHoldButton" Tag="hold" Click="Override_Click" IsEnabled="False" Content="Sospendi avvio" Background="#614923" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
          <Button x:Name="OverrideStartButton" Tag="start_now" Click="Override_Click" IsEnabled="False" Content="Avvia ora" Margin="0,0,8,8"/>

@@ -15,7 +15,9 @@ internal sealed record ScheduledEvent(
     [property:JsonPropertyName("stop_at")] long StopAt,
     [property:JsonPropertyName("close_at")] long CloseAt,
     [property:JsonPropertyName("close_obs")] bool CloseObs,
-    [property:JsonPropertyName("canceled")] bool Canceled)
+    [property:JsonPropertyName("canceled")] bool Canceled,
+    [property:JsonPropertyName("archived")] bool Archived=false,
+    [property:JsonPropertyName("consumed")] bool Consumed=false)
 {
     internal long Due(string phase)=>phase switch{"prepare"=>PrepareAt,"start"=>StreamAt,"stop"=>StopAt,"close"=>CloseAt,_=>long.MaxValue};
 }
@@ -143,7 +145,7 @@ internal static class ScheduleRules
         var plan=reply.Events??state.Plan;
         // Freeze an event whose encoder start was already issued. A new snapshot
         // cannot remove or retime its owned stop/close locally.
-        foreach(var old in state.Plan.Where(e=>state.Result(e,"start") is {Outcome:"ok" or "running" or "uncertain"}&&state.Result(e,"close") is null)){
+        foreach(var old in state.Plan.Where(e=>state.Result(e,"start") is {Outcome:"ok" or "running" or "uncertain"}&&(state.Result(e,"close") is null||e.CloseAt>localNow&&plan.Any(x=>x.Id==e.Id&&x.Revision!=e.Revision)))){
             plan=plan.Where(e=>e.Id!=old.Id).Append(old).ToArray();
         }
         if(state.Override is {} active&&state.Plan.FirstOrDefault(active.Matches) is {} held&&

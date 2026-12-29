@@ -5,8 +5,8 @@ const SCHEDULE_RESULTS=['ok'=>'Completato','failed'=>'Fallito','skipped'=>'Salta
 const SCHEDULE_CODES=['verified'=>'Stato verificato','already'=>'Già fermo / chiuso','not_allowed'=>'Condizioni di sicurezza non soddisfatte','connection'=>'OBS non raggiungibile','timeout'=>'Tempo scaduto','error'=>'Errore locale','changed'=>'Configurazione / istanza cambiata','disabled'=>'Nuovi avvii sospesi','expired'=>'Finestra di esecuzione scaduta','dependency'=>'Fase precedente non riuscita','lease'=>'Palinsesto non sufficientemente recente','manual'=>'Controllo manuale','canceled'=>'Evento annullato','not_owned'=>'Streaming o processo non riconosciuto come proprio','interrupted'=>'Esecuzione interrotta; nessun reinvio','keep_open'=>'OBS lasciato aperto','clock'=>'Orologio non verificato','conflict'=>'Altra diretta riservata'];
 function ensureScheduleSchema(): void {
     global $db;
-    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_schedule_state','sc_schedule_events','sc_schedule_results','sc_override_state','sc_override_commands')")->fetchColumn();
-    if($n===5)return;
+    $n=(int)q("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('sc_schedule_state','sc_schedule_events','sc_schedule_results','sc_override_state','sc_override_commands','sc_schedule_archive')")->fetchColumn();
+    if($n===6)return;
     foreach(explode(';',(string)file_get_contents(__DIR__.'/schedule_schema.sql')) as $sql)if(trim($sql)!=='')$db->exec($sql);
 }
 function scheduleId($v): bool {return is_string($v)&&preg_match('/^[0-9a-f]{32}$/D',$v)===1;}
@@ -65,7 +65,7 @@ function scheduleOverlap(array $a,array $b): bool {
 function scheduleWire(array $r): array {
     return ['id'=>$r['id'],'revision'=>(int)$r['revision'],'title'=>$r['title'],'profile'=>$r['profile_name'],'collection'=>$r['collection_name'],
         'start_at'=>(int)$r['start_at'],'end_at'=>(int)$r['end_at'],'prepare_at'=>(int)$r['prepare_at'],'stream_at'=>(int)$r['stream_at'],
-        'stop_at'=>(int)$r['stop_at'],'close_at'=>(int)$r['close_at'],'close_obs'=>(bool)$r['close_obs'],'canceled'=>(bool)$r['canceled']];
+        'stop_at'=>(int)$r['stop_at'],'close_at'=>(int)$r['close_at'],'close_obs'=>(bool)$r['close_obs'],'canceled'=>(bool)$r['canceled']||!empty($r['consumed']),'archived'=>!empty($r['archived_at']),'consumed'=>!empty($r['consumed'])];
 }
 function scheduleBump(string $agent): void {
     q('INSERT INTO sc_schedule_state(agent_id,revision) VALUES(?,1) ON DUPLICATE KEY UPDATE revision=revision+1',[$agent]);
@@ -85,3 +85,14 @@ function scheduleDate(int $epoch,string $format='d/m/Y H:i'): string {
 }
 
 require_once __DIR__.'/schedule_override.php';
+
+// Archiving affects display only: the row and journal remain valid for delayed
+// receipts, and no existing YouTube broadcast or local cache is deleted.
+function schedulePast(array $e,int $now): bool {return (int)$e['close_at']<=$now;}
+function scheduleArchive(array $e,int $now): void {
+    if(!schedulePast($e,$now))throw new DomainException('Puoi rimuovere soltanto eventi conclusi.');
+    $active=overrideDecode(overrideState($e['agent_id'])['current_json']??null);
+    if(($active&&$active['event_id']===$e['id'])||q("SELECT id FROM sc_override_commands WHERE event_id=? AND status='queued' AND expires_at>?",[$e['id'],$now])->fetchColumn())
+        throw new DomainException('Evento riservato da un override: verifica la regia.');
+    q('INSERT IGNORE INTO sc_schedule_archive(event_id,archived_at) VALUES(?,?)',[$e['id'],$now]);
+}

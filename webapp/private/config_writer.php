@@ -14,7 +14,10 @@ function withConfigLock(callable $fn): mixed {
     } finally { flock($h, LOCK_UN); fclose($h); }
 }
 function writeConfig(array $config, bool $replace = false): void {
-    withConfigLock(static function() use ($config,$replace): void {
+    withConfigLock(static fn()=>writeConfigUnderLock($config,$replace));
+}
+// Caller must already hold withConfigLock().
+function writeConfigUnderLock(array $config,bool $replace=false): void {
         $path = __DIR__ . '/config.php';
         clearstatcache(true,$path);
         if (!$replace && file_exists($path)) throw new RuntimeException('Configurazione già esistente.');
@@ -35,5 +38,4 @@ function writeConfig(array $config, bool $replace = false): void {
             umask($old);
             if (is_file($tmp)) @unlink($tmp);
         }
-    });
 }

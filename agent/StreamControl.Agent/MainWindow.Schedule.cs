@@ -161,7 +161,7 @@ public partial class MainWindow
         "timeout"=>"tempo scaduto","error"=>"errore locale","changed"=>"stato/configurazione cambiati","disabled"=>"nuovi avvii sospesi",
         "expired"=>"finestra scaduta","dependency"=>"fase precedente non riuscita","lease"=>"cache scaduta","manual"=>"controllo manuale",
         "canceled"=>"annullato","not_owned"=>"istanza/stream non riconosciuto","interrupted"=>"riavvio, esito incerto","keep_open"=>"lasciato aperto",
-        "clock"=>"orologio non verificato","conflict"=>"regia riservata","accepted"=>"richiesta acquisita","busy"=>"regia occupata",_=>code};
+        "clock"=>"orologio non verificato","too_early"=>"sospensione disponibile nelle 2 ore prima della preparazione","conflict"=>"regia riservata","accepted"=>"richiesta acquisita","busy"=>"regia occupata",_=>code};
     private void RefreshScheduleUi()
     {
         if(_closed||ScheduleEventList is null)return;
@@ -189,11 +189,11 @@ public partial class MainWindow
         var start=DateTimeOffset.Now.Date;
         int range=ScheduleRangeBox.SelectedIndex switch{0=>1,2=>30,_=>7};
         var from=new DateTimeOffset(start).ToUnixTimeSeconds();var to=new DateTimeOffset(start.AddDays(range)).ToUnixTimeSeconds();
-        var rows=_schedule.Plan.Concat(_schedule.Waiting).Where(e=>(e.StartAt<to&&e.EndAt>=from)||_schedule.Reserved(e)).OrderBy(e=>e.StartAt).Select(e=>{
+        var rows=_schedule.Plan.Concat(_schedule.Waiting).Where(e=>(!e.Archived&&e.StartAt<to&&e.EndAt>=from)||_schedule.Reserved(e)).OrderBy(e=>e.StartAt).Select(e=>{
             bool pending=_schedule.Waiting.Any(x=>x.Id==e.Id);
             // One compact row per occurrence. Technical phases stay in the
             // scheduler journal and the next-operation indicator above.
-            string status=e.Canceled?" · ANNULLATO":pending?" · YouTube in preparazione":"";
+            string status=e.Consumed?" · GIÀ ESEGUITO / INTERVENUTO":e.Canceled?" · ANNULLATO":pending?" · YouTube in preparazione":"";
             if(_schedule.Override?.Matches(e)==true)status+=" · OVERRIDE "+OverrideLabel(_schedule.Override.Mode);
             if(!e.Canceled&&!pending&&ScheduleRules.Phases.Any(phase=>_schedule.Result(e,phase) is {Outcome:"failed" or "uncertain"}))
                 status+=" · Da verificare";
