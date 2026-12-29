@@ -234,3 +234,59 @@ if((int)q('SELECT COUNT(*) FROM sc_update_catalog')->fetchColumn()!==1||
    (int)q('SELECT COUNT(*) FROM sc_schedule_events')->fetchColumn()<1)
     throw new RuntimeException('Update additive migration failed');
 echo "PASS: additive update migration preserves existing schedule\n";
+
+// 0.11.0: additive reporting and deterministic samples; run on both MySQL and MariaDB.
+require __DIR__.'/../webapp/private/reports.php';
+ensureReportSchema();ensureReportSchema();
+function rptDbCheck(bool $ok,string $label): void {if(!$ok)throw new RuntimeException($label);echo "PASS: $label\n";}
+$reportAgent=randomToken(16);$reportOld=randomToken(16);
+foreach([$reportAgent,$reportOld] as $reportAid)
+    q('INSERT INTO sc_agents(id,label,hostname,agent_version,token_hash,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',[$reportAid,'Report fixture','fixture','0.10.2',tokenHash(randomToken())]);
+$rt=time()-7200;$reportEvent=randomToken(16);$times=scheduleTimes($rt+30,60,10,1,1,2);
+q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+    [$reportEvent,$reportAgent,'Report event','HD','Default',$times['start_at'],$times['end_at'],$times['prepare_at'],$times['stream_at'],$times['stop_at'],$times['close_at']]);
+q("INSERT INTO sc_schedule_results(event_id,revision,phase,outcome,code,observed_at,received_at) VALUES(?,1,'start','ok','verified',?,UTC_TIMESTAMP())",[$reportEvent,$rt-28]);
+q("INSERT INTO sc_schedule_results(event_id,revision,phase,outcome,code,observed_at,received_at) VALUES(?,1,'stop','ok','verified',?,UTC_TIMESTAMP())",[$reportEvent,$rt+70]);
+$sample=static fn(int $seconds,int $kbps,int $skipped,int $frames,int $congestion=0):array=>['stream_seconds'=>$seconds,'stream_kbps'=>$kbps,'stream_skipped'=>$skipped,'stream_frames'=>$frames,'congestion_pct'=>$congestion];
+reportObserve($reportAgent,'streaming',$sample(30,4000,10,1000),$rt);
+reportObserve($reportAgent,'streaming',$sample(30,999999,20,2000),$rt); // duplicate
+reportObserve($reportAgent,'ready',null,$rt-1); // old heartbeat cannot close it
+reportObserve($reportAgent,'streaming',$sample(40,9000,13,1200),$rt+10);
+reportObserve($reportAgent,'reconnecting',$sample(60,9900,20,1500,50),$rt+30);
+reportObserve($reportAgent,'reconnecting',null,$rt+35);
+reportObserve($reportAgent,'streaming',$sample(90,6000,22,2000,10),$rt+60);
+reportObserve($reportAgent,'ready',null,$rt+70);
+reportObserve($reportAgent,'ready',null,$rt+71);
+$rr=q('SELECT * FROM sc_report_sessions WHERE agent_id=?',[$reportAgent])->fetchAll();
+rptDbCheck(count($rr)===1&&(int)$rr[0]['samples']===3&&(int)$rr[0]['reconnects']===1&&reportMean($rr[0],'bitrate')===5000.0&&(int)$rr[0]['skipped_delta']===12&&$rr[0]['end_reason']==='observed_stop','one session, throttling, duplicate and older samples, reconnect and counters');
+[$sql,$params,$order]=reportQuery('sessions',$rt-100,$rt+400,$reportAgent,'all','all',$rt+80);
+$associated=q("$sql ORDER BY $order",$params)->fetchAll();
+rptDbCheck(count($associated)===1&&$associated[0]['event_id']===$reportEvent&&$associated[0]['report_state']==='early_stop','unique verified start association and observed earlier end');
+$group=q("SELECT agent_id,regia,channel_id,channel,COUNT(*) AS total,SUM(bitrate_sum) AS b FROM ($sql) report_group GROUP BY agent_id,regia,channel_id,channel",$params)->fetch();
+rptDbCheck((int)$group['total']===1&&(float)$group['b']===10000.0,'grouped report query');
+$ambiguous=randomToken(16);
+q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+    [$ambiguous,$reportAgent,'Ambiguous candidate','HD','Default',$times['start_at'],$times['end_at'],$times['prepare_at'],$times['stream_at'],$times['stop_at'],$times['close_at']]);
+q("INSERT INTO sc_schedule_results(event_id,revision,phase,outcome,code,observed_at,received_at) VALUES(?,1,'start','ok','verified',?,UTC_TIMESTAMP())",[$ambiguous,$rt-27]);
+$unmatched=q($sql,$params)->fetch();
+rptDbCheck($unmatched['event_id']===null,'ambiguous schedule correlation deliberately omitted');
+q('UPDATE sc_schedule_events SET canceled=1 WHERE id=?',[$ambiguous]);
+
+[$sql,$params]=reportQuery('events',$rt-100,$rt+400,$reportAgent,'none','completed',$rt+80);
+rptDbCheck(count(q($sql,$params)->fetchAll())===1,'filtered scheduler results query');
+[$sql,$params]=reportQuery('actions',$rt-100,$rt+400,$reportAgent,'all','all',$rt+80);
+rptDbCheck(count(q($sql,$params)->fetchAll())===0,'actions union valid and scoped');
+reportObserve($reportAgent,'streaming',$sample(0,5000,0,10),$rt+100);
+reportObserve($reportAgent,'unreachable',null,$rt+150);
+$r2=reportMaintenance($rt+191);
+rptDbCheck($r2['closed']>=1&&q("SELECT end_reason FROM sc_report_sessions WHERE agent_id=? AND first_seen=?",[$reportAgent,$rt+100])->fetchColumn()==='lost_contact','missing contact closes observation as uncertain via cron');
+reportObserve($reportAgent,'streaming',$sample(100,5000,0,100),$rt+200);
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_report_sessions WHERE agent_id=?',[$reportAgent])->fetchColumn()===3,'restart after gap creates distinct observed segment');
+$oldTime=$rt-32*86400;
+reportObserve($reportOld,'streaming',$sample(0,4000,0,1),$oldTime);
+reportObserve($reportOld,'ready',null,$oldTime+30);
+q('UPDATE sc_report_settings SET retention_days=30 WHERE id=1');reportMaintenance(time());
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_report_sessions WHERE agent_id=?',[$reportOld])->fetchColumn()===0
+    &&(int)q('SELECT COUNT(*) FROM sc_schedule_results WHERE event_id=?',[$reportEvent])->fetchColumn()===2
+    &&(int)q('SELECT COUNT(*) FROM sc_obs_commands WHERE id=?',[$cid])->fetchColumn()===1,'retention removes old aggregates, leaves operational data intact');
+q('UPDATE sc_report_settings SET retention_days=180 WHERE id=1');

@@ -10,6 +10,7 @@ require dirname(__DIR__).'/private/obs.php';
 require dirname(__DIR__).'/private/alerts.php';
 require dirname(__DIR__).'/private/youtube.php';
 require dirname(__DIR__).'/private/updates.php';
+require dirname(__DIR__).'/private/reports.php';
 header('Content-Type: application/json; charset=utf-8');
 if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit('{"error":"method"}');}
 if(!$isCli){
@@ -30,4 +31,5 @@ try{$reply['alerts']=alRun(true);}
 catch(DomainException $e){if($status===200)$status=409;$reply['alerts_error']=$e->getMessage();}
 catch(Throwable $e){if($status===200)$status=500;$reply['alerts_error']='monitor_error';$reply['alerts_diagnostic']=alDiagnostic($e,'cron');}
 try{updRefreshCron();}catch(Throwable $e){error_log('StreamControl update catalog: '.get_class($e));}
+try{$reply['reports']=reportMaintenance();}catch(Throwable $e){reportFailure($e);$reply['reports_error']='report_error';}
 http_response_code($status);echo json_encode($reply,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

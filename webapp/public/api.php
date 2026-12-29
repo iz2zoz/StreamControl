@@ -5,6 +5,7 @@ require dirname(__DIR__) . '/private/bootstrap.php';
 require dirname(__DIR__).'/private/accounts.php';
 require dirname(__DIR__).'/private/obs.php';
 require dirname(__DIR__).'/private/multiview.php';
+require dirname(__DIR__).'/private/reports.php';
 header('Content-Type: application/json; charset=utf-8');
 function reply(int $status, array $body): never {
     http_response_code($status); echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR); exit;
@@ -91,6 +92,7 @@ if ($action === 'heartbeat') {
         $a = q('SELECT label,revoked_at FROM sc_agents WHERE id=? AND token_hash=? FOR UPDATE', [$id,tokenHash($token)])->fetch();
         if (!$a || $a['revoked_at'] !== null) { $db->rollBack(); reply(401,['error'=>'unauthorized_or_revoked']); }
         q('UPDATE sc_agents SET last_seen=UTC_TIMESTAMP(),hostname=?,agent_version=? WHERE id=?', [$hostname,$version,$id]);
+        $reportAt=time();
         $command=$hasObs?obsHeartbeat($id,$snapshot,$result,$details):null;
         $watching=false;
         if($hasObs){
@@ -98,6 +100,12 @@ if ($action === 'heartbeat') {
             $watching=multiviewHeartbeat($id,$multiviewEnabled,$snapshot['state']);
         }
         $db->commit();
+        // Keep reporting failures isolated from the successful control heartbeat.
+        if($hasObs){try{
+            // Bound waiting for ancillary report locks; the primary command transaction is already committed.
+            $db->exec('SET SESSION innodb_lock_wait_timeout=1');$db->exec('SET SESSION lock_wait_timeout=2');
+            reportObserve($id,$snapshot['state'],$details,$reportAt);
+        }catch(Throwable $historyError){reportFailure($historyError);}}
         $response=['agent_id'=>$id,'label'=>$a['label'],'heartbeat_seconds'=>$hasObs&&($snapshot['remote_enabled']||$details!==null||$multiviewEnabled)?10:30,'server_utc'=>gmdate('Y-m-d\TH:i:s\Z')];
         // Faster command polling only while the live panel/multiview is watched and
         // a new agent has explicitly enabled live switching.

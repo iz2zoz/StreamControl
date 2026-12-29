@@ -1,10 +1,15 @@
-# StreamControl — 0.10.2 alpha (agent 0.10.2)
+# StreamControl — 0.11.0 alpha (agent 0.11.0)
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.10.2
+## Cosa c'è nella versione 0.11.0
+
+- Storico e statistiche: esiti scheduler, sessioni encoder, interventi, filtri
+  regia/canale/periodo, aggregati di telemetria ogni 30 secondi e CSV.
+  Conservazione configurabile e pulizia a lotti dal cron già presente.
+  Dati di encoder osservati, non una conferma di riproduzione su YouTube.
 
 - Webapp PHP/MySQL indipendente, senza Composer, Node o processo persistente.
 - Personalizzazione grafica tramite immagini locali opzionali, varianti verticali e custom.css persistente.
@@ -49,7 +54,7 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 **Non ancora presente:** controllo delle sorgenti annidate, T-bar e gestione avanzata delle transizioni, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.10.2 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.11.0 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 - Override di singola occorrenza (locale e remoto): start anticipato, sospensione e ripresa, prolungamento temporaneo/indeterminato e stop anticipato con proprietà verificata, cache durabile e conferma della regia.
@@ -67,6 +72,8 @@ verificare OAuth e la diretta reale su un canale privato prima della produzione.
 - Diagnostica locale copiabile senza credenziali, stato aggiornamenti dettagliato in dashboard, controllo centrale prima del download e riconferma prima dell’installazione.
 
 ## Aggiornamento
+
+[Storico e statistiche 0.11.0](docs/RELEASE_0.11.0.md).
 
 [Guida aggiornamento e collaudo 0.10.2](docs/RELEASE_0.10.2.md).
 

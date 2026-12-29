@@ -228,3 +228,8 @@ form.switch-select-regie:not(.inline):not(.logout)>button:not(.ghost){width:auto
 .update-fingerprint{overflow-wrap:anywhere}
 
 .update-table td{vertical-align:top;white-space:normal}.update-preflight{min-width:210px}.update-preflight .badge{white-space:normal;max-width:100%;margin-bottom:4px}.update-preflight small{display:block;color:var(--muted)}.update-table td .setup-actions{margin-top:5px}.update-table small{line-height:1.55}
+
+.report-tabs{display:flex;flex-wrap:wrap;gap:8px}.report-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end;gap:14px}.report-filters label,.report-retention label{min-width:0}.report-filters select,.report-filters input{width:100%;min-width:0}.report-retention{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.report-table td{white-space:normal;vertical-align:top;min-width:105px;overflow-wrap:anywhere}.report-table td:first-child{min-width:180px}.report-table td small{display:block;color:var(--muted);margin-top:4px;line-height:1.45}.report-table .badge{white-space:normal;max-width:100%}.report-table td a{display:inline-block;margin-top:5px}.report-filter{padding:18px}
+@media(max-width:600px){.report-filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.report-filters button{grid-column:1/-1}.report-tabs .button{flex:1 1 120px;text-align:center}.report-filter{padding:12px}.report-table{min-width:660px}}
+
+.report-filters label,.report-retention label{margin-bottom:0}.report-retention>button{width:auto!important}.report-filter+.metrics .metric strong{overflow-wrap:anywhere;font-size:clamp(23px,2.4vw,36px)}.report-table+ p{margin-top:16px}

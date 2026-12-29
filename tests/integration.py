@@ -886,3 +886,27 @@ with tempfile.TemporaryDirectory() as td:
     require(check_update(version="0.10.1",receipt=receipt)["receipt_ack"]==job,"verified receipt acknowledged")
     require("Verificato" in owner.req(updates_url,200),"successful update in history")
 print("PASS: signed update catalog and safe claim/receipt flow")
+
+# 0.11.0 reports: backwards-compatible heartbeat, authenticated filters/export and permissions.
+import csv, io
+Client().req("/reports.php",303)
+report_agent,report_info=create_regia("=REPORT-FIXTURE")
+report_url="/reports.php?view=sessions&regia="+report_info["agent_id"]
+report_details={**details,"stream_seconds":30,"stream_kbps":4321,"stream_skipped":5,"stream_frames":2000}
+require(details_beat(report_agent,report_info,details=report_details,state="streaming",safe=False)["agent_id"]==report_info["agent_id"],"report collector does not alter heartbeat protocol")
+page=owner.req(report_url,200)
+require("=REPORT-FIXTURE" in page and "4321" in page and "In osservazione" in page,"active session and observed bitrate shown")
+require("=REPORT-FIXTURE" in viewer.req(report_url,200),"viewer may read history")
+require("Conservazione telemetria" not in viewer.req(report_url,200),"viewer cannot manage retention")
+submit(viewer,"/reports.php","retention",days="30",expected=403)
+owner.req("/reports.php",403,form={"action":"retention","csrf":"bad","days":"30"})
+csv_text=owner.req(report_url+"&export=csv",200)
+csv_rows=list(csv.reader(io.StringIO(csv_text.lstrip("\ufeff")),delimiter=";"))
+require(len(csv_rows)==2 and csv_rows[1][0]=="'=REPORT-FIXTURE","CSV escaped formula and scoped to selected regia")
+require("4321,0" in csv_rows[1],"CSV numeric bitrate")
+require("Sessioni OBS" in owner.req("/reports.php?view=actions",200),"actions report loads")
+require("Eventi programmati" in owner.req("/reports.php?view=events",200),"scheduler report loads")
+submit(owner,"/reports.php","retention",days="90")
+require("Conservazione salvata" in owner.req("/reports.php",200),"admin retention policy saved")
+submit(owner,"/reports.php","retention",days="180")
+print("PASS: reports, CSV, retention authorization, observational data")
