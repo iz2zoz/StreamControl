@@ -1,10 +1,12 @@
-# StreamControl — 0.12.2 alpha (agent 0.12.1)
+# StreamControl — 0.12.3 alpha
 
 Piattaforma autonoma di broadcast automation distribuita per YouTube e OBS.
 Autore/progetto: Luca Fossati (IZ2ZOZ). Il codice di YouTube Live Manager 0.2.8
 rimane separato; questa release non dipende da WordPress e integra le API YouTube lato server.
 
-## Cosa c'è nella versione 0.12.2
+## Cosa c'è nella versione 0.12.3
+
+- Recupero esplicito di un avvio fallito: riprepara OBS anche dopo una riapertura manuale, senza cambiare il link YouTube. [Guida 0.12.3](docs/RELEASE_0.12.3.md).
 
 - Nuovo menu responsive (Programmazione, Controllo live, Monitoraggio, Setup e account), con indicatore allarmi aggiornato e voci filtrate per ruolo. Solo webapp; agent invariato.
 
@@ -61,7 +63,7 @@ rimane separato; questa release non dipende da WordPress e integra le API YouTub
 **Non ancora presente:** controllo delle sorgenti annidate, T-bar e gestione avanzata delle transizioni, import automatico di dirette esterne,
 rigenerazione stream key, comandi manuali testing/go live/complete, trigger ASS,
 permessi per singola regia,
-passkey, servizio Windows a utente disconnesso. La release 0.12.2 è alpha:
+passkey, servizio Windows a utente disconnesso. La release 0.12.3 è alpha:
 verificare OAuth e la diretta reale su un canale privato prima della produzione.
 
 - Override di singola occorrenza (locale e remoto): start anticipato, sospensione e ripresa, prolungamento temporaneo/indeterminato e stop anticipato con proprietà verificata, cache durabile e conferma della regia.

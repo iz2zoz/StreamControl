@@ -144,3 +144,34 @@ var keepFar=ScheduleRules.Merge(farLive,spentReply,t+10,true);
 Check(keepFar.Override is {Shifted:true}&&!keepFar.Plan.Single().Canceled,"central consumed flag preserves local owned stop");
 var freshCache=ScheduleRules.Merge(new ScheduleState(Enabled:true),spentReply,t+10,true);
 Check(ScheduleRules.Next(freshCache,far.PrepareAt,true)?.SkipCode=="canceled","fresh cache never repeats consumed start");
+
+// 0.12.3: manually closing/reopening OBS changes the process stamp.
+// Recovery is a fresh journal revision; an explicit grant is mandatory.
+long recoverAt=e.StreamAt+60;
+var failedStart=prepared.Put(new(e.Id,e.Revision,"start","failed","changed",e.StreamAt));
+Check(OverrideRules.RetryReason(failedStart,e,recoverAt,true)=="accepted","recovery after verified prepare and changed OBS instance");
+Check(OverrideRules.RetryReason(launched,e,recoverAt,true)=="not_owned","never recover a successful start");
+Check(OverrideRules.RetryReason(crash,e,recoverAt,true)=="not_owned","never recover an uncertain start");
+Check(OverrideRules.RetryReason(failedStart with{Enabled=false},e,recoverAt,true)=="disabled","recovery respects AUTO");
+Check(OverrideRules.RetryReason(failedStart with{LeaseUntil=e.StopAt+60},e,e.StopAt-60,true)=="expired","late recovery guard");
+var retryEvent=e with{Revision=2,RetryOnly=true};
+var retryReply=new ScheduleReply("agent",2,(int)(recoverAt/86400),recoverAt,recoverAt+86400,[retryEvent],[]);
+var received=ScheduleRules.Merge(failedStart,retryReply,recoverAt,true);
+Check(received.Journal.Any(r=>r.Revision==1&&r.Phase=="start"&&r.Outcome=="failed"),"original failed receipt preserved");
+Check(ScheduleRules.Next(received,recoverAt,true) is null,"lost grant or empty override never automatically retries");
+Check(OverrideRules.Apply(received,retryEvent,"start_now",0,recoverAt,true).Code!="accepted","ordinary override cannot bypass recovery grant");
+Check(OverrideRules.RetryReason(received,retryEvent,recoverAt,true)=="accepted","explicit retry possible after lost grant");
+Check(OverrideRules.RetryReason(received with{Results=[]},retryEvent,recoverAt,true)!="accepted","lost local journal does not authorize replay");
+var authorizedRetry=OverrideRules.ActivateRetry(received,retryEvent,recoverAt);
+Check(ScheduleRules.Next(authorizedRetry,recoverAt,true) is {Phase:"prepare",OverrideTiming:true,SkipCode:null},"explicit recovery prepares new instance");
+Check(OverrideRules.RetryReason(authorizedRetry,retryEvent,recoverAt,true)=="busy","no double recovery of a pending attempt");
+var replacementProof=new ScheduleProof(new ProcessStamp(43,654321),false);
+var retryPrepared=authorizedRetry.Put(new(e.Id,2,"prepare","ok","verified",recoverAt+5,replacementProof));
+Check(ScheduleRules.Next(retryPrepared,recoverAt+5,true) is {Phase:"start",SkipCode:null},"fresh proof enables fresh start");
+var retryLive=retryPrepared.Put(new(e.Id,2,"start","ok","verified",recoverAt+10,replacementProof with{StreamStartedMs=(recoverAt+10)*1000}));
+retryLive=OverrideRules.Complete(retryLive,retryEvent,"start","ok","verified");
+Check(retryLive.Override?.Until==e.StopAt,"recovery preserves original stop deadline");
+var (resumeRetry,resumeRetryCode)=OverrideRules.Apply(retryLive,retryEvent,"resume",0,recoverAt+30,true);
+Check(resumeRetryCode=="accepted"&&ScheduleRules.Next(resumeRetry,e.StopAt,true) is {Phase:"stop",OverrideTiming:true,SkipCode:null},"resume preserves scheduled stop on recovered stream");
+var retryStopped=retryLive.Put(new(e.Id,2,"stop","ok","verified",e.StopAt));
+Check(ScheduleRules.Next(retryStopped,e.CloseAt,true)?.SkipCode=="keep_open","manually opened OBS remains open");

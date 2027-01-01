@@ -17,7 +17,8 @@ internal sealed record ScheduledEvent(
     [property:JsonPropertyName("close_obs")] bool CloseObs,
     [property:JsonPropertyName("canceled")] bool Canceled,
     [property:JsonPropertyName("archived")] bool Archived=false,
-    [property:JsonPropertyName("consumed")] bool Consumed=false)
+    [property:JsonPropertyName("consumed")] bool Consumed=false,
+    [property:JsonPropertyName("retry_only")] bool RetryOnly=false)
 {
     internal long Due(string phase)=>phase switch{"prepare"=>PrepareAt,"start"=>StreamAt,"stop"=>StopAt,"close"=>CloseAt,_=>long.MaxValue};
 }
@@ -48,6 +49,14 @@ internal sealed record ScheduleState(
         return next;
     }
 }
+internal sealed record ScheduleRetryRequest(
+    [property:JsonPropertyName("id")] string Id,
+    [property:JsonPropertyName("event_id")] string EventId,
+    [property:JsonPropertyName("revision")] int Revision);
+internal sealed record ScheduleRetryGrant(
+    [property:JsonPropertyName("id")] string Id,
+    [property:JsonPropertyName("event_id")] string EventId,
+    [property:JsonPropertyName("revision")] int Revision);
 internal sealed record ScheduleReply(
     [property:JsonPropertyName("agent_id")] string AgentId,
     [property:JsonPropertyName("revision")] int Revision,
@@ -57,7 +66,9 @@ internal sealed record ScheduleReply(
     [property:JsonPropertyName("events")] ScheduledEvent[]? Events,
     [property:JsonPropertyName("accepted")] string[] Accepted,
     [property:JsonPropertyName("pending_events")] ScheduledEvent[]? PendingEvents=null,
-    [property:JsonPropertyName("override_command")] OverrideRequest? OverrideCommand=null);
+    [property:JsonPropertyName("override_command")] OverrideRequest? OverrideCommand=null,
+    [property:JsonPropertyName("retry_grant")] ScheduleRetryGrant? RetryGrant=null,
+    [property:JsonPropertyName("retry_code")] string? RetryCode=null);
 internal sealed record PhaseDecision(ScheduledEvent Event,string Phase,string? SkipCode=null,bool OverrideTiming=false);
 internal static class ScheduleRules
 {
@@ -77,7 +88,7 @@ internal static class ScheduleRules
     {
         if(!clockOk||state.Plan.Any(state.Reserved))return false;
         if(!state.Enabled)return true;
-        return !state.Plan.Any(e=>!e.Canceled&&Phases.FirstOrDefault(p=>state.Result(e,p) is null) is string phase&&e.Due(phase)<=now+60);
+        return !state.Plan.Any(e=>!e.Canceled&&!e.RetryOnly&&Phases.FirstOrDefault(p=>state.Result(e,p) is null) is string phase&&e.Due(phase)<=now+60);
     }
     // Scene-only interventions are allowed in the stable live interval; never
     // relinquish scheduler ownership or delay a due phase to perform a switch.
@@ -92,7 +103,7 @@ internal static class ScheduleRules
                state.Result(e,"stop") is not null||(state.Override?.Matches(e)!=true&&now<e.StreamAt)||OverrideRules.Due(state,e,"stop")-now<=20)return false;
         }else if(!state.Enabled)return true;
         foreach(var e in state.Plan){
-            if(e.Canceled)continue;
+            if(e.Canceled||e.RetryOnly&&state.Override?.Matches(e)!=true)continue;
             var next=Phases.FirstOrDefault(p=>state.Result(e,p) is null);
             if(next is not null&&OverrideRules.Due(state,e,next)<=now+20)return false;
         }
@@ -107,7 +118,7 @@ internal static class ScheduleRules
             return forced;
         // Stop/close of an earlier event always precede new preparation at the same instant.
         foreach(var e in state.Plan.OrderBy(x=>x.PrepareAt)){
-            if(state.Override?.Matches(e)==true)continue;
+            if(state.Override?.Matches(e)==true||e.RetryOnly)continue;
             foreach(var phase in Phases){
                 if(state.Result(e,phase) is not null)continue;
                 if(now<e.Due(phase))break;

@@ -68,6 +68,7 @@ public partial class MainWindow
         var credentials=_credentials;
         var store=_scheduleStore;
         _scheduleSyncing=true;
+        OverrideRequest? recovery=null;
         try{
             var t0=Stopwatch.GetTimestamp();
             var reply=await _api.SyncScheduleAsync(credentials,_schedule,_stop.Token,RemoteOverrideAllowed());
@@ -80,7 +81,7 @@ public partial class MainWindow
             _clockTick=Stopwatch.GetTimestamp();_clockWall=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var next=ScheduleRules.Merge(_schedule,reply,now,clockOk);
             if(SaveSchedule(next)){
-                HandleOverrideCommand(reply,clockOk);
+                recovery=HandleOverrideCommand(reply,clockOk);
                 _scheduleSyncMessage=clockOk?"Palinsesto sincronizzato.":"Orologio non allineato al server. Verifica NTP.";
                 var interval=TimeSpan.FromSeconds(reply.Events is not null||reply.OverrideCommand is not null?3:RemoteOverrideAllowed()?5:30);
                 if(_scheduleSyncTimer.Interval!=interval){_scheduleSyncTimer.Stop();_scheduleSyncTimer.Interval=interval;_scheduleSyncTimer.Start();}
@@ -94,6 +95,7 @@ public partial class MainWindow
         }catch{
             if(ReferenceEquals(store,_scheduleStore))_scheduleSyncMessage="Server non raggiungibile. Si usa il palinsesto già ricevuto.";
         }finally{_scheduleSyncing=false;if(!_closed)RefreshScheduleUi();}
+        if(recovery is not null)await RecoverScheduleAsync(recovery.EventId,recovery.Revision,recovery);
     }
     private void CheckScheduleClock()
     {
@@ -183,7 +185,7 @@ public partial class MainWindow
         ScheduleManualButton.IsEnabled=available&&!_scheduleActionBusy;
         ScheduleSyncButton.IsEnabled=available&&!_scheduleSyncing&&!_scheduleRevoked&&!_blocked;
         ScheduleSkipButton.IsEnabled=available&&!_scheduleActionBusy;
-        var next=_schedule.Plan.Where(e=>!e.Canceled).SelectMany(e=>ScheduleRules.Phases.Where(p=>_schedule.Result(e,p) is null).Select(p=>(Event:e,Phase:p,Due:OverrideRules.Due(_schedule,e,p)))).Where(v=>v.Due!=long.MaxValue).OrderBy(v=>v.Due).FirstOrDefault();
+        var next=_schedule.Plan.Where(e=>!e.Canceled&&(!e.RetryOnly||_schedule.Override?.Matches(e)==true)).SelectMany(e=>ScheduleRules.Phases.Where(p=>_schedule.Result(e,p) is null).Select(p=>(Event:e,Phase:p,Due:OverrideRules.Due(_schedule,e,p)))).Where(v=>v.Due!=long.MaxValue).OrderBy(v=>v.Due).FirstOrDefault();
         ScheduleNextText.Text=next.Event is null?"Nessuna prossima operazione.":"Prossima: "+next.Event.Title+" · "+PhaseLabel(next.Phase)+" · "+LocalAt(next.Due)+
             (next.Due>now?" (tra "+TimeSpan.FromSeconds(next.Due-now).ToString(@"d\.hh\:mm\:ss")+")":" (scaduta/in corso)");
         var start=DateTimeOffset.Now.Date;
@@ -193,7 +195,7 @@ public partial class MainWindow
             bool pending=_schedule.Waiting.Any(x=>x.Id==e.Id);
             // One compact row per occurrence. Technical phases stay in the
             // scheduler journal and the next-operation indicator above.
-            string status=e.Consumed?" · GIÀ ESEGUITO / INTERVENUTO":e.Canceled?" · ANNULLATO":pending?" · YouTube in preparazione":"";
+            string status=e.RetryOnly&&_schedule.Override?.Matches(e)!=true?" · Recupero manuale":e.Consumed?" · GIÀ ESEGUITO / INTERVENUTO":e.Canceled?" · ANNULLATO":pending?" · YouTube in preparazione":"";
             if(_schedule.Override?.Matches(e)==true)status+=" · OVERRIDE "+OverrideLabel(_schedule.Override.Mode);
             if(!e.Canceled&&!pending&&ScheduleRules.Phases.Any(phase=>_schedule.Result(e,phase) is {Outcome:"failed" or "uncertain"}))
                 status+=" · Da verificare";
@@ -204,7 +206,7 @@ public partial class MainWindow
         if(ScheduleEventList.ItemsSource is not ScheduleRow[] previous||!previous.SequenceEqual(rows)){
             var selected=ScheduleEventList.SelectedItem as ScheduleRow;
             ScheduleEventList.ItemsSource=rows;
-            if(selected is not null)ScheduleEventList.SelectedItem=rows.FirstOrDefault(r=>r.Id==selected.Id&&r.Revision==selected.Revision);
+            if(selected is not null)ScheduleEventList.SelectedItem=rows.FirstOrDefault(r=>r.Id==selected.Id&&r.Revision==selected.Revision)??rows.FirstOrDefault(r=>r.Id==selected.Id);
         }
         RefreshOverrideButtons();
     }

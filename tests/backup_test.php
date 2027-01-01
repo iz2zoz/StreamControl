@@ -34,5 +34,5 @@ backupReject(fn()=>backupValidate(json_encode($bad)),'identifier injection rejec
 $bad=$m;$bad['app_key']=randomToken();
 backupReject(fn()=>backupValidate(json_encode($bad)),'admin MFA requires matching application key');
 $legacy=$m;$legacy['version']='0.12.0';
-unset($legacy['tables']['sc_schedule_archive'],$legacy['tables']['sc_alert_ack'],$legacy['tables']['sc_maintenance_settings']);
+unset($legacy['tables']['sc_schedule_archive'],$legacy['tables']['sc_alert_ack'],$legacy['tables']['sc_maintenance_settings'],$legacy['tables']['sc_schedule_retries']);
 backupCheck(isset(backupValidate(json_encode($legacy))['tables']['sc_schedule_archive']),'0.12.0 archives accept default empty maintenance tables');

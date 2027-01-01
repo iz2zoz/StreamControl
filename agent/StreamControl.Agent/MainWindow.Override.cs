@@ -15,9 +15,9 @@ public partial class MainWindow
         return now>=due&&now-due<=(phase is "prepare" or "start"?180:phase=="stop"?(o.Mode=="stop"?60:300):120)&&
             (phase is not ("prepare" or "start")||now<o.Until);
     }
-    private void HandleOverrideCommand(ScheduleReply reply,bool clockOk)
+    private OverrideRequest? HandleOverrideCommand(ScheduleReply reply,bool clockOk)
     {
-        if(reply.OverrideCommand is not {} cmd||!OverrideRules.Hex(cmd.Id)||_schedule.OverrideReceipt?.Id==cmd.Id)return;
+        if(reply.OverrideCommand is not {} cmd||!OverrideRules.Hex(cmd.Id)||_schedule.OverrideReceipt?.Id==cmd.Id)return null;
         long now=UtcNow();
         var next=_schedule;string code;
         var ev=_schedule.Plan.FirstOrDefault(e=>e.Id==cmd.EventId&&e.Revision==cmd.Revision);
@@ -25,7 +25,10 @@ public partial class MainWindow
         else if(cmd.ExpiresAt<=now||cmd.ExpiresAt>reply.ServerAt+60)code="expired";
         else if(!OverrideRules.Hex(cmd.Expected)||cmd.Expected!=_schedule.OverrideToken||ev is null)code="changed";
         else if(_obsBusy||_scheduleActionBusy)code="busy";
-        else (next,code)=OverrideRules.Apply(_schedule,ev,cmd.Action,cmd.Minutes,now,clockOk);
+        else if(cmd.Action=="retry_now"&&cmd.Minutes==0){
+            code=OverrideRules.RetryReason(_schedule,ev,now,clockOk);
+            if(code=="accepted")return cmd;
+        }else (next,code)=OverrideRules.Apply(_schedule,ev,cmd.Action,cmd.Minutes,now,clockOk);
         if(code=="lease")code="not_allowed";else if(code=="too_early")code="expired";
         // Persist the command receipt and the override in the SAME SQLite commit.
         // Retrying delivery cannot reapply an accepted command.
@@ -33,6 +36,7 @@ public partial class MainWindow
             ObsActionText.Text="Override web: "+CodeLabel(code);
             RefreshObs();RefreshScheduleUi();
         }
+        return null;
     }
     private void OverrideSelection_Changed(object sender,SelectionChangedEventArgs e)=>RefreshOverrideButtons();
     private void RefreshOverrideButtons()
@@ -53,9 +57,14 @@ public partial class MainWindow
         OverrideStopButton.IsEnabled=Permitted("stop_now");
         OverrideResumeButton.IsEnabled=Permitted("resume");
         OverrideExtendButton.IsEnabled=Permitted("extend",minutes);
+        string retry=ready?OverrideRules.RetryReason(_schedule,ev!,UtcNow(),_scheduleClockOk):"not_allowed";
+        OverrideRetryButton.IsEnabled=retry=="accepted"&&!_scheduleSyncing;
         if(OverrideStatusText is not null){
             if(reason.Length>0)OverrideStatusText.Text=reason;
-            else if(ev!.Canceled)OverrideStatusText.Text="Evento annullato.";
+            else if(retry=="accepted")OverrideStatusText.Text="Avvio precedente non riuscito. Dopo aver corretto OBS, usa Recupera e avvia. Il termine previsto non cambia.";
+            else if(ev!.Canceled&&!ev.Consumed)OverrideStatusText.Text="Evento annullato.";
+            else if(_schedule.Journal.Any(r=>r.EventId==ev.Id&&(r.Outcome is "failed" or "uncertain" or "skipped"))&&!OverrideStopButton.IsEnabled)
+                OverrideStatusText.Text="Recupero: "+CodeLabel(retry)+". Disponibile con AUTO attivo, nella finestra prevista e senza uno start riuscito o incerto.";
             else if(_schedule.Result(ev,"close") is not null||_schedule.Result(ev,"stop") is not null||UtcNow()>=ev.StopAt&&_schedule.Override?.Matches(ev)!=true&&_schedule.Result(ev,"start") is null)
                 OverrideStatusText.Text="Evento concluso o scaduto. Riprogrammalo dalla webapp.";
             else if(OverrideStartButton.IsEnabled&&UtcNow()<ev.PrepareAt-OverrideRules.EarlyWindow)
@@ -71,6 +80,11 @@ public partial class MainWindow
            _obsBusy||_scheduleActionBusy||ScheduleEventList.SelectedItem is not ScheduleRow row)return;
         var ev=_schedule.Plan.FirstOrDefault(x=>x.Id==row.Id&&x.Revision==row.Revision);
         if(ev is null){MessageBox.Show(this,"Seleziona un evento pronto per l'esecuzione.");return;}
+        if(action=="retry_now"){
+            if(MessageBox.Show(this,"Ripetere la preparazione e avviare questa diretta? Verifica il profilo e la destinazione YouTube. Il termine previsto resta invariato; OBS deve essere chiuso o inattivo.","Recupero evento",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes)
+                await RecoverScheduleAsync(ev.Id,ev.Revision,null);
+            return;
+        }
         int minutes=0;
         if(action=="extend"&&(!int.TryParse((OverrideMinutesBox.SelectedItem as ComboBoxItem)?.Tag?.ToString(),out minutes)))return;
         var token=_schedule.OverrideToken;

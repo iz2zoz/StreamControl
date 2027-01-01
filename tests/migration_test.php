@@ -318,6 +318,30 @@ q("INSERT INTO sc_audit(actor,action,subject,created_at) VALUES('fixture','old.a
 q("INSERT INTO sc_audit(actor,action,subject,created_at) VALUES('fixture','new.audit','',UTC_TIMESTAMP())");
 maintenanceRetention(180);auditCleanup(time());
 rptDbCheck((int)q("SELECT COUNT(*) FROM sc_audit WHERE action='old.audit'")->fetchColumn()===0&&(int)q("SELECT COUNT(*) FROM sc_audit WHERE action='new.audit'")->fetchColumn()===1&&q('SELECT id FROM sc_schedule_events WHERE id=?',[$oldId])->fetchColumn()===$oldId,'retention removes old audit only');
+// 0.12.3 recovery creates only a new revision, preserving the original ID,
+ // immutable receipts and existing broadcast. Exercise the additive migration.
+q('DROP TABLE sc_schedule_retries');
+ensureScheduleSchema();ensureScheduleSchema();
+$retryAgent=randomToken(16);$retryId=randomToken(16);$retryRequest=randomToken(16);$rtNow=time();
+q('INSERT INTO sc_agents(id,label,hostname,agent_version,token_hash,created_at) VALUES(?,?,?,?,?,UTC_TIMESTAMP())',[$retryAgent,'Recovery fixture','recovery','0.12.3',tokenHash(randomToken())]);
+$rtTimes=scheduleTimes($rtNow-120,60,10,1,1,2);
+q('INSERT INTO sc_schedule_events(id,agent_id,title,profile_name,collection_name,start_at,end_at,prepare_at,stream_at,stop_at,close_at,modified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())',
+    array_merge([$retryId,$retryAgent,'Recovery fixture','HD','Messa'],array_values($rtTimes)));
+q("INSERT INTO sc_schedule_results(event_id,revision,phase,outcome,code,observed_at,received_at) VALUES(?,1,'prepare','ok','verified',?,UTC_TIMESTAMP()),(?,1,'start','failed','changed',?,UTC_TIMESTAMP())",[$retryId,$rtNow-600,$retryId,$rtNow-60]);
+$retryTid=randomToken(16);
+q('INSERT INTO sc_yt_templates(id,label,channel_id,agent_id,profile_name,stream_id,default_title,description,privacy,made_for_kids,dvr) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+   [$retryTid,'Recovery fixture','UC_fixture',$retryAgent,'HD','stream_retry_fixture','Recovery fixture','Fixture','private',0,1]);
+q("INSERT INTO sc_yt_jobs(event_id,template_id,broadcast_id,status,remote_status,updated_at) VALUES(?,?,?,'ready','ready',UTC_TIMESTAMP())",[$retryId,$retryTid,'retry_fixture_video']);
+$req=['id'=>$retryRequest,'event_id'=>$retryId,'revision'=>1];
+
+$db->beginTransaction();$grant=scheduleRetryGrant($retryAgent,$req,$rtNow,true,null);$db->commit();
+$retryRow=scheduleRetryContext(q('SELECT * FROM sc_schedule_events WHERE id=?',[$retryId])->fetch());
+rptDbCheck($grant['grant']['revision']===2&&$retryRow['retry_only']&&(int)$retryRow['start_at']===$rtTimes['start_at']&&(int)$retryRow['stop_at']===$rtTimes['stop_at']&&
+    (int)q('SELECT COUNT(*) FROM sc_schedule_results WHERE event_id=? AND revision=1',[$retryId])->fetchColumn()===2,'new revision retains timings and previous outcomes');
+rptDbCheck(ytJob($retryId)['broadcast_id']==='retry_fixture_video'&&ytJob($retryId)['status']==='ready','exact broadcast retained');
+rptDbCheck(scheduleWire($retryRow)['canceled']&&!scheduleWire($retryRow,true)['canceled']&&scheduleWire($retryRow,true)['retry_only'],'old agents cannot execute recovery revision');
+$db->beginTransaction();$replay=scheduleRetryGrant($retryAgent,array_replace($req,['revision'=>2]),$rtNow,true,null);$db->commit();
+rptDbCheck($replay['code']==='changed','duplicate grant request cannot mint another revision');
 $source=$db;$sourceCfg=$cfg;
 $originalUser=q("SELECT * FROM sc_users WHERE email='original@example.invalid'")->fetch();
 $oldHash=q('SELECT token_hash FROM sc_agents WHERE id=?',[$aid])->fetchColumn();
@@ -334,6 +358,7 @@ $target=connectDatabase(array_replace($cfg,['db_name'=>'streamcontrol_restore'])
 backupRestore($target,$rpt);
 $db=$target;$cfg=array_replace($cfg,['db_name'=>'streamcontrol_restore','app_key'=>$rpt['app_key']]);
 rptDbCheck((int)q('SELECT COUNT(*) FROM sc_schedule_archive WHERE event_id=?',[$oldId])->fetchColumn()===1&&(int)q('SELECT COUNT(*) FROM sc_alert_ack WHERE incident_id=?',[$hist])->fetchColumn()===1&&(int)q('SELECT audit_days FROM sc_maintenance_settings WHERE id=1')->fetchColumn()===180,'maintenance metadata included in backup');
+rptDbCheck((int)q('SELECT COUNT(*) FROM sc_schedule_retries WHERE event_id=? AND revision=2',[$retryId])->fetchColumn()===1,'retry authorization marker included in backup');
 $restored=q("SELECT * FROM sc_users WHERE email='original@example.invalid'")->fetch();
 rptDbCheck($restored['password_hash']===$originalUser['password_hash']&&$restored['totp_secret']===$originalUser['totp_secret']&&(string)$restored['auth_version']!==(string)$originalUser['auth_version']&&unseal($restored['totp_secret'],hex2bin($rpt['app_key']))!=='','password/MFA restored with new session generation');
 rptDbCheck((int)q('SELECT COUNT(*) FROM sc_recovery')->fetchColumn()===0&&(int)q('SELECT COUNT(*) FROM sc_pairings')->fetchColumn()===0&&(int)q('SELECT COUNT(*) FROM sc_user_tokens')->fetchColumn()===0,'recovery codes and pairing links not restored');

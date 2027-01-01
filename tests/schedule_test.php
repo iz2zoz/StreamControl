@@ -40,3 +40,16 @@ checkSchedule(overrideAvailability($fixture,$status,[],null,array_replace($plan,
 checkSchedule(overrideAvailability($fixture,$status,[],null,array_replace($plan,['ack_revision'=>9]),false,'0.12.1',$now)['start_now']!=='','stale plan blocked');
 checkSchedule(overrideAvailability($fixture,$status,['start'=>['outcome'=>'skipped']],null,$plan,false,'0.12.1',$now)['start_now']!=='','terminal start cannot be replayed');
 checkSchedule(!schedulePast($fixture+['close_at'=>$now+100],$now)&&schedulePast($fixture+['close_at'=>$now-1],$now),'past classification');
+
+// 0.12.3: same guarded eligibility for local grant and remote queue.
+$retryFixture=array_replace($fixture,['prepare_at'=>$now-600,'stop_at'=>$now+3600]);
+$failed=['prepare'=>['outcome'=>'ok'],'start'=>['outcome'=>'failed','code'=>'changed']];
+checkSchedule(scheduleRetryReason($retryFixture,$failed,null,$now,true)==='accepted','failed start after OBS reopen can recover');
+checkSchedule(overrideAvailability($retryFixture,$status,$failed,null,$plan,false,'0.12.3',$now)['retry_now']==='','new agent offers explicit recovery');
+checkSchedule(overrideAvailability($retryFixture,$status,$failed,null,$plan,false,'0.12.2',$now)['retry_now']!=='','old agent cannot receive recovery');
+checkSchedule(scheduleRetryReason($retryFixture,['start'=>['outcome'=>'uncertain']],null,$now,true)==='not_owned','uncertain start never retried');
+checkSchedule(scheduleRetryReason($retryFixture,['start'=>['outcome'=>'ok']],null,$now,true)==='not_owned','successful start never retried');
+checkSchedule(scheduleRetryReason($retryFixture,['start'=>['outcome'=>'skipped','code'=>'manual']],null,$now,true)==='not_owned','manual skip never overridden');
+checkSchedule(scheduleRetryReason($retryFixture,$failed,['status'=>'ready','remote_status'=>'complete'],$now,true)!=='accepted','completed YouTube blocked');
+checkSchedule(scheduleRetryReason($retryFixture,$failed,null,$now,false)==='disabled','paused automation blocked');
+checkSchedule(scheduleRetryReason($retryFixture,$failed,null,$now+3500,true)==='expired','last three minutes blocked');

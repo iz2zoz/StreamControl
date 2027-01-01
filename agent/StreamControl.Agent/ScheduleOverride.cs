@@ -38,6 +38,30 @@ internal static class OverrideRules
         =>requested<e.PrepareAt-EarlyWindow
             ?started+(e.StopAt-e.StreamAt)
             :Math.Max(e.StopAt+Math.Max(0,started-e.StreamAt),started+180+Math.Min(60,e.StopAt-e.StreamAt));
+    // Recovery is never an ownership bypass. A previous actual or uncertain
+    // StartStream cannot be replayed, even if OBS is now idle.
+    internal static string RetryReason(ScheduleState state,ScheduledEvent e,long now,bool clockOk)
+    {
+        if(!clockOk||e.Archived||e.Canceled&&!e.Consumed||!state.Plan.Any(x=>x.Id==e.Id&&x.Revision==e.Revision))return "not_allowed";
+        if(!state.Enabled)return "disabled";
+        if(!ScheduleRules.LeaseValid(state,now))return "lease";
+        if(now<e.PrepareAt||now+180>=e.StopAt)return "expired";
+        if(state.Override is {} o&&!o.Matches(e)||state.Plan.Any(x=>x.Id!=e.Id&&state.Reserved(x)))return "conflict";
+        var history=state.Journal.Where(r=>r.EventId==e.Id).ToArray();
+        if(history.Any(r=>r.Outcome=="running"||r.Phase=="start"&&r.Outcome is ("ok" or "uncertain")||r.Outcome=="skipped"&&r.Code is ("manual" or "canceled")))return "not_owned";
+        if(e.RetryOnly&&state.Override is {} current&&current.Matches(e)&&current.Mode!="fault")return "busy";
+        bool Failed(PhaseResult r)=>r.Phase=="prepare"&&r.Outcome is ("failed" or "skipped" or "uncertain")||r.Phase=="start"&&r.Outcome is ("failed" or "skipped");
+        if(!(e.RetryOnly?history.Any(Failed):history.Any(r=>r.Revision==e.Revision&&Failed(r))))return "not_allowed";
+        return "accepted";
+    }
+    internal static ScheduleState ActivateRetry(ScheduleState state,ScheduledEvent e,long now)
+    {
+        // Called only after a matching server grant and fresh snapshot.
+        if(!e.RetryOnly||e.Canceled||e.Archived||!ScheduleRules.LeaseValid(state,now)||!state.Enabled||now<e.PrepareAt||now+180>=e.StopAt||
+            state.Journal.Any(r=>r.EventId==e.Id&&r.Revision==e.Revision)||
+            state.Plan.Any(x=>x.Id!=e.Id&&state.Reserved(x)))throw new InvalidDataException("Recupero non autorizzato.");
+        return Change(state,new(e.Id,e.Revision,"start",now,e.StopAt));
+    }
     // Change the event's execution plan, not the timestamped original broadcast.
     // No command may claim an already-running but unverified OBS output.
     internal static (ScheduleState State,string Code) Apply(ScheduleState state,ScheduledEvent e,string action,int minutes,long now,bool clockOk)
@@ -45,6 +69,7 @@ internal static class OverrideRules
         if(!clockOk||!ActionValid(action,minutes)||e.Canceled||e.Archived||!state.Plan.Any(x=>x.Id==e.Id&&x.Revision==e.Revision))
             return (state,"not_allowed");
         var o=state.Override;
+        if(e.RetryOnly&&o?.Matches(e)!=true)return (state,"not_allowed");
         if(o is not null&&!o.Matches(e)||state.Plan.Any(x=>x.Id!=e.Id&&state.Reserved(x)))return (state,"conflict");
         var prep=state.Result(e,"prepare");var start=state.Result(e,"start");var stop=state.Result(e,"stop");
         if(state.Result(e,"close") is not null||stop is not null||o?.Mode=="fault"||
@@ -66,7 +91,10 @@ internal static class OverrideRules
                 if(!ScheduleRules.LeaseValid(state,now))return (state,"lease");
                 // Near start keeps the scheduled end; a distant early start shifts it
                 // so the original encoder duration is preserved.
-                next=next with{Mode="start",Shifted=now<e.PrepareAt-EarlyWindow,Until=now<e.PrepareAt-EarlyWindow?StartDeadline(e,now,now)+180:StartDeadline(e,now,now)};
+                if(e.RetryOnly){
+                    if(now+180>=e.StopAt)return (state,"expired");
+                    next=next with{Mode="start",Until=e.StopAt};
+                }else next=next with{Mode="start",Shifted=now<e.PrepareAt-EarlyWindow,Until=now<e.PrepareAt-EarlyWindow?StartDeadline(e,now,now)+180:StartDeadline(e,now,now)};
                 break;
             case "extend":
                 if(!live)return (state,"not_owned");
@@ -80,7 +108,10 @@ internal static class OverrideRules
                 break;
             case "resume":
                 if(o is null)return (state,"not_allowed");
-                if(shifted){
+                if(e.RetryOnly){
+                    if(!live)return (state,"not_allowed");
+                    next=now>=e.StopAt?next with{Mode="stop",Until=now}:next with{Mode="rearm",Until=e.StopAt};
+                }else if(shifted){
                     long deadline=origin!.Value+(e.StopAt-e.StreamAt);
                     next=deadline<=now?next with{Mode="stop",Until=now}:next with{Mode="rearm",Until=deadline};
                 }else if(live&&now>=e.StopAt)next=next with{Mode="stop",Until=now};
@@ -144,7 +175,7 @@ internal static class OverrideRules
         if(phase=="start"&&o.Mode is ("start" or "rearm")&&s.Result(e,"start") is {} started)
             {
             long actual=started.Proof?.StreamStartedMs/1000??started.At;
-            return Change(s,o with{Until=o.Shifted?actual+(e.StopAt-e.StreamAt):e.StopAt+Math.Max(0,actual-e.StreamAt)});
+            return Change(s,o with{Until=e.RetryOnly?e.StopAt:o.Shifted?actual+(e.StopAt-e.StreamAt):e.StopAt+Math.Max(0,actual-e.StreamAt)});
         }
         return s;
     }

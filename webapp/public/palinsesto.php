@@ -142,7 +142,7 @@ $from=$_GET['from']??scheduleDate(time(),'Y-m-d');if(!is_string($from)||!preg_ma
 $base=DateTimeImmutable::createFromFormat('!Y-m-d',$from,$zone);
 if(!$base||$base->format('Y-m-d')!==$from){$from=scheduleDate(time(),'Y-m-d');$base=DateTimeImmutable::createFromFormat('!Y-m-d',$from,$zone);}
 $fromAt=$base->getTimestamp();$untilAt=$base->modify('+'.$range.' days')->getTimestamp();
-$rows=q('SELECT ev.*,ar.archived_at FROM sc_schedule_events ev JOIN sc_agents a ON a.id=ev.agent_id AND a.revoked_at IS NULL LEFT JOIN sc_schedule_archive ar ON ar.event_id=ev.id WHERE ev.start_at<? AND ev.end_at>=?'.($selected==='all'?'':' AND ev.agent_id=?').($showArchived?'':' AND ar.event_id IS NULL').' ORDER BY ev.start_at,ev.id',
+$rows=q('SELECT ev.*,ar.archived_at,rr.request_id IS NOT NULL AS retry_only FROM sc_schedule_events ev JOIN sc_agents a ON a.id=ev.agent_id AND a.revoked_at IS NULL LEFT JOIN sc_schedule_archive ar ON ar.event_id=ev.id LEFT JOIN sc_schedule_retries rr ON rr.event_id=ev.id AND rr.revision=ev.revision WHERE ev.start_at<? AND ev.end_at>=?'.($selected==='all'?'':' AND ev.agent_id=?').($showArchived?'':' AND ar.event_id IS NULL').' ORDER BY ev.start_at,ev.id',
     array_merge([$untilAt,$fromAt],$selected==='all'?[]:[$selected]))->fetchAll();
 $results=[];$ytRows=[];$overrides=[];
 foreach(q("SELECT agent_id,current_json FROM sc_override_state WHERE current_json IS NOT NULL")->fetchAll() as $o)if($active=overrideDecode($o['current_json']))$overrides[$active['event_id']]=$active;
@@ -217,6 +217,7 @@ $canEdit=canManageRegies($user)&&!$archived&&!$activeOverride&&!$r['canceled']&&
 <article class="schedule-event" id="event-<?= e($r['id']) ?>"><div class="section-head"><div><h3><?= e($r['title']) ?></h3><p><?= e(scheduleDate((int)$r['start_at']).' – '.scheduleDate((int)$r['end_at'])) ?><?= $r['series_id']?' · Ricorrente':'' ?></p></div>
 <span class="badge <?= $r['canceled']?'revoked':(isset($phases['stop'])&&$phases['stop']['outcome']==='ok'?'online':'stale') ?>"><?= $r['canceled']?'Annullato':(isset($phases['stop'])&&$phases['stop']['outcome']==='ok'?'Stop verificato':((int)$r['close_at']<time()?'Verifica esiti':'Programmato')) ?></span></div>
 <?php if($archived): ?><p><span class="badge revoked">Rimosso dal palinsesto</span></p><?php endif; ?>
+<?php if(!empty($r['retry_only'])): ?><p><span class="badge stale">Tentativo di recupero · rev. <?= e((int)$r['revision']) ?></span><?php if(!$activeOverride&&!isset($phases['start'])): ?> · Attende autorizzazione locale; nessun avvio automatico.<?php endif; ?></p><?php endif; ?>
 <?php if($consumedEarly): ?><p><span class="badge stale">Occorrenza già intervenuta anticipatamente: non ripartirà alla data originale</span></p><?php endif; ?>
 <?php if($activeOverride): ?><p><span class="badge stale">OVERRIDE ATTIVO · <?= e(OVERRIDE_MODES[$activeOverride['mode']]) ?></span></p><?php endif; ?>
 <p class="muted"><a href="palinsesto.php?regia=<?= e($r['agent_id']) ?>&amp;from=<?= e($from) ?>"><?= e($byId[$r['agent_id']]['label']??'Regia') ?></a> · <?= e($r['profile_name']) ?> · <?= e($r['collection_name']) ?></p>

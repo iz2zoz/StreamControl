@@ -8,7 +8,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Background="#121E2C" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,18">
    <DockPanel>
-    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.12.1 · Alpha"/>
+    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedBrush}" Text="0.12.3 · Alpha"/>
     <StackPanel Orientation="Horizontal">
      <Border Width="28" Height="28" BorderThickness="2" BorderBrush="{StaticResource AccentBrush}" CornerRadius="8" Margin="0,0,12,0">
       <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}"/>
@@ -207,6 +207,7 @@
          <Button x:Name="OverrideHoldButton" Tag="hold" Click="Override_Click" IsEnabled="False" Content="Sospendi avvio" Background="#614923" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
          <Button x:Name="OverrideStartButton" Tag="start_now" Click="Override_Click" IsEnabled="False" Content="Avvia ora" Margin="0,0,8,8"/>
          <Button x:Name="OverrideStopButton" Tag="stop_now" Click="Override_Click" IsEnabled="False" Content="Termina ora" Background="#653442" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
+         <Button x:Name="OverrideRetryButton" Tag="retry_now" Click="Override_Click" IsEnabled="False" Content="Recupera e avvia" Margin="0,0,8,8"/>
          <Button x:Name="OverrideResumeButton" Tag="resume" Click="Override_Click" IsEnabled="False" Content="Ripristina auto" Background="#34465E" Foreground="{StaticResource TextBrush}" Margin="0,0,8,8"/>
         </WrapPanel>
         <WrapPanel>

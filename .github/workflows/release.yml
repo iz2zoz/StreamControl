@@ -64,13 +64,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REPOSITORY" = "iz2zoz/StreamControl"
+          test "$GITHUB_REPOSITORY" = "iz2zoz/StreamControl" || { echo "::error::Repository non autorizzato"; exit 1; }
           version="$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("agent/StreamControl.Agent/StreamControl.Agent.csproj").findtext(".//Version"))')"
           [[ "$version" =~ ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$ ]]
-          test -z "$(git ls-remote --tags origin "refs/tags/v$version")"
+          existing="$(git ls-remote --tags origin "refs/tags/v$version")"
+          test -z "$existing" || { echo "::error::Tag v$version esistente. Incrementa la versione dell’agent; non sovrascrivere una release firmata."; exit 1; }
           installer="release/StreamControl-Agent-$version-win-x64-setup.exe"
-          test -f "$installer"
-          test -n "$SC_UPDATE_SIGNING_KEY"
+          test -f "$installer" || { echo "::error::Installer atteso non trovato: $installer"; exit 1; }
+          test -n "$SC_UPDATE_SIGNING_KEY" || { echo "::error::Secret SC_UPDATE_SIGNING_KEY non configurato"; exit 1; }
           umask 077
           key="$(mktemp)"
           trap 'rm -f "$key"' EXIT

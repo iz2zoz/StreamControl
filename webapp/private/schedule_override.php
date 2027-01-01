@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 const OVERRIDE_MODES=['hold'=>'Avvio sospeso','start'=>'Avvio manuale','rearm'=>'Ripresa automazione','extend'=>'Prolungamento','stop'=>'Stop manuale','fault'=>'Verifica necessaria'];
-const OVERRIDE_ACTIONS=['hold'=>'Sospendi avvio','start_now'=>'Avvia ora','stop_now'=>'Termina ora','extend'=>'Prolunga','resume'=>'Ripristina automazione'];
+const OVERRIDE_ACTIONS=['hold'=>'Sospendi avvio','start_now'=>'Avvia ora','stop_now'=>'Termina ora','extend'=>'Prolunga','resume'=>'Ripristina automazione','retry_now'=>'Recupera e avvia'];
 const OVERRIDE_CODES=['accepted'=>'Acquisito dalla macchina','disabled'=>'Consenso non disponibile','expired'=>'Richiesta scaduta','changed'=>'Contesto cambiato','busy'=>'Regia occupata','conflict'=>'Altra diretta riservata','not_allowed'=>'Condizioni di sicurezza','not_owned'=>'Evento/stream non riconosciuto'];
 function overrideActionValid($action,$minutes): bool {
     return is_string($action)&&isset(OVERRIDE_ACTIONS[$action])&&is_int($minutes)&&($action==='extend'?($minutes>=0&&$minutes<=720):$minutes===0);
@@ -65,11 +65,15 @@ function overrideAvailability(array $event,?array $state,array $phases,?array $j
     if($event['canceled']||!empty($event['archived_at']))return $all('Evento annullato o rimosso.');
     if($active&&!$own)return $all('La regia è riservata a un altro evento o revisione.');
     if($queued)return $all('Una richiesta è già in attesa di conferma.');
-    if($own&&$active['mode']==='fault')return $all('Override in esito incerto: verifica OBS dalla macchina.');
-    if(isset($phases['stop'])||isset($phases['close']))return $all('Evento già terminato o con esiti definitivi: usa Riprogramma.');
+    $retryCode=$own&&!empty($event['retry_only'])&&$active['mode']!=='fault'?'busy':scheduleRetryReason($event,$phases,$job,$now,!empty($plan['enabled']));
+    $retry=version_compare($agentVersion,'0.12.3','<')?'Aggiorna l’agent alla 0.12.3':($retryCode==='accepted'?'':(['disabled'=>'Abilita automazione AUTO sull’agent','expired'=>'Recupero consentito dalla preparazione fino a tre minuti prima dello stop','busy'=>'Tentativo già in corso','not_owned'=>'Avvio già riuscito, incerto oppure annullato manualmente','not_allowed'=>'Nessun errore recuperabile o broadcast non pronto'][$retryCode]??'Recupero non disponibile'));
+    $blocked=static fn(string $reason)=>array_replace($all($reason),['retry_now'=>$retry]);
+    if($own&&$active['mode']==='fault')return $blocked('Override in errore: verifica OBS dalla macchina.');
+    if(isset($phases['stop'])||isset($phases['close']))return $blocked('Evento con esiti definitivi: verifica recupero o riprogramma.');
     $live=($phases['start']['outcome']??null)==='ok';
     $unstarted=!isset($phases['start'])&&(!isset($phases['prepare'])||$phases['prepare']['outcome']==='ok');
-    if(!$live&&!$unstarted)return $all('Fasi precedenti non riuscite: verifica OBS e riprogramma l’evento.');
+    if(!$live&&!$unstarted)return $blocked('Fasi precedenti non riuscite: verifica OBS e usa Recupera e avvia.');
+    if(!$own&&!empty($event['retry_only']))return $blocked('Tentativo non autorizzato localmente: usa Recupera e avvia.');
     if(!$live&&!$own&&(int)$event['stop_at']<=$now)return $all('Evento scaduto: usa Riprogramma.');
     $early=(int)$event['prepare_at']>$now+7200;
     $inPlan=(int)$event['prepare_at']<=$now+30*86400;
@@ -82,11 +86,11 @@ function overrideAvailability(array $event,?array $state,array $phases,?array $j
     elseif($early&&version_compare($agentVersion,'0.12.1','<'))$start='Aggiorna l’agent alla 0.12.1 per anticipare più di due ore';
     $hold=$live?'Streaming già avviato':(!$youtubeReady?'Broadcast YouTube non pronto':($early?'Sospensione disponibile nelle 2 ore prima della preparazione':''));
     $resume=!$own?'Nessun override da ripristinare':(!$live&&!$youtubeReady?'Broadcast YouTube non pronto':(!$live&&(int)$event['prepare_at']<=$now&&empty($plan['enabled'])?'Abilita automazione AUTO sull’agent':''));
-    return ['hold'=>$hold,'start_now'=>$start,'stop_now'=>$live?'':'Streaming non avviato dallo scheduler','extend'=>!$live?'Streaming non avviato dallo scheduler':(!$youtubeReady?'Broadcast YouTube non pronto o concluso':''),'resume'=>$resume];
+    return ['hold'=>$hold,'start_now'=>$start,'stop_now'=>$live?'':'Streaming non avviato dallo scheduler','extend'=>!$live?'Streaming non avviato dallo scheduler':(!$youtubeReady?'Broadcast YouTube non pronto o concluso':''),'resume'=>$resume,'retry_now'=>$retry];
 }
 function overrideContext(array $event,int $now): array {
     $agent=$event['agent_id'];$id=$event['id'];
-    $event['archived_at']=q('SELECT archived_at FROM sc_schedule_archive WHERE event_id=?',[$id])->fetchColumn()?:null;
+    $event=scheduleRetryContext($event);
     $s=overrideState($agent);
     $plan=q('SELECT * FROM sc_schedule_state WHERE agent_id=?',[$agent])->fetch()?:null;
     $version=(string)q('SELECT agent_version FROM sc_agents WHERE id=?',[$agent])->fetchColumn();

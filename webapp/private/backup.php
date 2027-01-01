@@ -5,11 +5,11 @@ const SC_BACKUP_MAGIC="SCBK1\n";
 const SC_BACKUP_ITER=600000;
 const SC_BACKUP_MAX=12*1024*1024;
 const SC_BACKUP_ROWS=20000;
-const SC_BACKUP_VERSION='0.12.1';
+const SC_BACKUP_VERSION='0.12.3';
 const SC_BACKUP_TABLES=[
     'sc_users','sc_account_meta','sc_agents','sc_audit','sc_obs_commands','sc_obs_command_targets','sc_obs_catalog',
     'sc_schedule_events','sc_schedule_results','sc_override_commands','sc_yt_settings','sc_yt_channels','sc_yt_templates','sc_yt_jobs',
-    'sc_alert_settings','sc_alert_rules','sc_alert_incidents','sc_report_settings','sc_report_sessions','sc_update_catalog','sc_update_jobs','sc_backup_recovery','sc_schedule_archive','sc_alert_ack','sc_maintenance_settings'
+    'sc_alert_settings','sc_alert_rules','sc_alert_incidents','sc_report_settings','sc_report_sessions','sc_update_catalog','sc_update_jobs','sc_backup_recovery','sc_schedule_archive','sc_alert_ack','sc_maintenance_settings','sc_schedule_retries'
 ];
 const SC_BACKUP_SCHEMAS=['schema.sql','accounts_schema.sql','obs_schema.sql','schedule_schema.sql','youtube_schema.sql','alerts_schema.sql','report_schema.sql','update_schema.sql','backup_schema.sql','maintenance_schema.sql'];
 function backupPassValid(string $pass): bool {return strlen($pass)>=16&&strlen($pass)<=256&&!str_contains($pass,"\0");}
@@ -78,7 +78,7 @@ function backupSnapshot(PDO $db,array $cfg): array {
 function backupValidate(string $plain): array {
     if(strlen($plain)>SC_BACKUP_MAX)throw new DomainException('Backup troppo grande.');
     try{$m=json_decode($plain,true,16,JSON_THROW_ON_ERROR);}catch(JsonException){throw new DomainException('Formato backup non valido.');}
-    if(!is_array($m)||($m['schema']??null)!==1||!in_array($m['version']??null,['0.12.0',SC_BACKUP_VERSION],true)||
+    if(!is_array($m)||($m['schema']??null)!==1||!in_array($m['version']??null,['0.12.0','0.12.1',SC_BACKUP_VERSION],true)||
         !is_int($m['created_at']??null)||$m['created_at']<946684800||$m['created_at']>time()+300||
         !is_string($m['app_key']??null)||!preg_match('/^[0-9a-f]{64}$/D',$m['app_key'])||$m['app_key']===str_repeat('0',64)||
         !is_string($m['timezone']??null)||!in_array($m['timezone'],timezone_identifiers_list(),true)||!is_array($m['tables']??null))
@@ -90,6 +90,10 @@ function backupValidate(string $plain): array {
             if(array_key_exists($table,$m['tables']))throw new DomainException('Elenco tabelle legacy non valido.');
             $m['tables'][$table]=['columns'=>$columns,'rows'=>[]];
         }
+    }
+    if(in_array($m['version'],['0.12.0','0.12.1'],true)){
+        if(array_key_exists('sc_schedule_retries',$m['tables']))throw new DomainException('Elenco tabelle legacy non valido.');
+        $m['tables']['sc_schedule_retries']=['columns'=>['event_id','revision','request_id','authorized_at'],'rows'=>[]];
     }
     $tables=$m['tables'];if(array_diff(array_keys($tables),SC_BACKUP_TABLES)||array_diff(SC_BACKUP_TABLES,array_keys($tables)))throw new DomainException('Elenco tabelle backup non valido.');
     $n=0;

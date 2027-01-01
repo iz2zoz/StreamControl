@@ -23,9 +23,15 @@ if(array_key_exists('override_status',$body)){
     $override=overrideNormalize($body['override_status']);
     if($override===null)scheduleReply(400,['error'=>'invalid_override']);
 }
+$retryProtocol=($body['retry_protocol']??null)===1;
+$retry=$body['retry']??null;
+if($retry!==null&&(!$retryProtocol||!is_array($retry)||!scheduleId($retry['id']??null)||!scheduleId($retry['event_id']??null)||
+    !is_int($retry['revision']??null)||$retry['revision']<1||$retry['revision']>=2147483647))scheduleReply(400,['error'=>'invalid_retry']);
 $clean=[];
 foreach($results as $r){$v=scheduleResultNormalize($r);if(!$v)scheduleReply(400,['error'=>'invalid_result']);$clean[]=$v;}
 ensureYoutubeSchema();
+$locked=false;
+if($retry!==null){try{ytLock();$locked=true;}catch(DomainException){scheduleReply(409,['error'=>'busy']);}}
 $db->beginTransaction();
 try{
     if(!q('SELECT id FROM sc_agents WHERE id=? AND token_hash=? AND revoked_at IS NULL FOR UPDATE',[$id,tokenHash($token)])->fetchColumn()){
@@ -33,7 +39,7 @@ try{
     }
     q('INSERT IGNORE INTO sc_schedule_state(agent_id) VALUES(?)',[$id]);
     $state=q('SELECT revision FROM sc_schedule_state WHERE agent_id=?',[$id])->fetch();$rev=(int)$state['revision'];
-    $now=time();$today=intdiv($now,86400);
+    $now=time();$today=intdiv($now,86400);$baseRev=$rev;
     $ack=[];$consumed=false;
     foreach($clean as $r){
         $event=q('SELECT revision,stream_at FROM sc_schedule_events WHERE id=? AND agent_id=?',[$r['event_id'],$id])->fetch();
@@ -47,14 +53,20 @@ try{
         $ack[]=scheduleResultKey($r);
     }
     if($consumed){scheduleBump($id);$rev++;}
+    $grant=null;$retryCode=null;
+    if($retry!==null){
+        $attempt=$revision===$baseRev&&$day===$today?scheduleRetryGrant($id,$retry,$now,$enabled,$override):['code'=>'changed'];
+        $retryCode=$attempt['code'];$grant=$attempt['grant']??null;
+        if($grant!==null)$rev++;
+    }
     $events=null;$pending=null;
     if($rev!==$revision||$today!==$day){
-        $rows=q("SELECT e.*,j.status AS yt_status,ar.archived_at,EXISTS(SELECT 1 FROM sc_schedule_results sr WHERE sr.event_id=e.id AND sr.revision=e.revision AND sr.phase='start' AND sr.observed_at<e.stream_at) AS consumed FROM sc_schedule_events e LEFT JOIN sc_yt_jobs j ON j.event_id=e.id LEFT JOIN sc_schedule_archive ar ON ar.event_id=e.id WHERE e.agent_id=? AND e.close_at>=? AND e.prepare_at<=? ORDER BY e.prepare_at,e.id LIMIT 1001",[$id,$now-2*86400,$now+30*86400])->fetchAll();
+        $rows=q("SELECT e.*,j.status AS yt_status,ar.archived_at,rr.request_id IS NOT NULL AS retry_only,EXISTS(SELECT 1 FROM sc_schedule_results sr WHERE sr.event_id=e.id AND sr.revision=e.revision AND sr.phase='start' AND sr.observed_at<e.stream_at) AS consumed FROM sc_schedule_events e LEFT JOIN sc_yt_jobs j ON j.event_id=e.id LEFT JOIN sc_schedule_archive ar ON ar.event_id=e.id LEFT JOIN sc_schedule_retries rr ON rr.event_id=e.id AND rr.revision=e.revision WHERE e.agent_id=? AND e.close_at>=? AND e.prepare_at<=? ORDER BY e.prepare_at,e.id LIMIT 1001",[$id,$now-2*86400,$now+30*86400])->fetchAll();
         if(count($rows)>1000){$db->rollBack();scheduleReply(409,['error'=>'snapshot_too_large']);}
         $events=[];$pending=[];
         foreach($rows as $r){
-            if($r['yt_status']===null||$r['yt_status']==='ready'||$r['canceled']||$r['consumed'])$events[]=scheduleWire($r);
-            else $pending[]=scheduleWire($r);
+            if($r['yt_status']===null||$r['yt_status']==='ready'||$r['canceled']||$r['consumed'])$events[]=scheduleWire($r,$retryProtocol);
+            else $pending[]=scheduleWire($r,true);
         }
     }
     q('UPDATE sc_schedule_state SET ack_revision=?,synced_at=UTC_TIMESTAMP(),enabled=? WHERE agent_id=?',
@@ -65,5 +77,6 @@ try{
         catch(DomainException){$db->rollBack();scheduleReply(400,['error'=>'invalid_override_scope']);}
     }
     $db->commit();
-    scheduleReply(200,['agent_id'=>$id,'revision'=>$rev,'day'=>$today,'server_at'=>$now,'lease_until'=>$now+86400,'events'=>$events,'pending_events'=>$pending,'accepted'=>$ack,'override_command'=>$command]);
-}catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+    if($locked){ytUnlock();$locked=false;}
+    scheduleReply(200,['agent_id'=>$id,'revision'=>$rev,'day'=>$today,'server_at'=>$now,'lease_until'=>$now+86400,'events'=>$events,'pending_events'=>$pending,'accepted'=>$ack,'override_command'=>$command,'retry_grant'=>$grant,'retry_code'=>$retryCode]);
+}catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}finally{if($locked)ytUnlock();}
